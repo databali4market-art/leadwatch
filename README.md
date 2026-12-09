@@ -17,7 +17,7 @@ Barvy, zaoblení a písmo jsou v jednom souboru `public/theme.css` (hlavně `--b
 
 ```bash
 npm install
-npm test          # 41 testů nad PGlite (PostgreSQL v procesu)
+npm test          # 58 testů (včetně skutečného PostgreSQL ovladače) nad PGlite (PostgreSQL v procesu)
 npm run typecheck
 npm run demo      # http://localhost:3000, webhook token: demo-token
 ```
@@ -32,6 +32,10 @@ Webhook:
 curl -XPOST localhost:3000/ingest/demo-token -H 'content-type: application/json' \
   -d '{"submissionId":"1","name":"Jan","email":"jan@example.com","subject":"nové vozy","message":"Dotaz"}'
 ```
+
+## Přehled revize a doporučení
+
+Viz **[REVIEW.md](REVIEW.md)**: nálezy, co je opraveno, doporučení podle typu klienta, co zbývá.
 
 ## Ostrý provoz na skutečných schránkách
 

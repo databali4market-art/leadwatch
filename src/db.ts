@@ -4,7 +4,7 @@ export interface Q {
   query<T = any>(sql: string, params?: any[]): Promise<T[]>;
 }
 
-export const SCHEMA = `
+const SCHEMA_V1 = `
 CREATE TABLE IF NOT EXISTS tenants (
   id text PRIMARY KEY, name text NOT NULL, tz text NOT NULL DEFAULT 'Europe/Prague');
 CREATE TABLE IF NOT EXISTS users (
@@ -61,23 +61,65 @@ CREATE TABLE IF NOT EXISTS intake_sources (
   name text NOT NULL, token_hash text NOT NULL UNIQUE);
 `;
 
-export class Db implements Q {
-  private constructor(readonly pg: PGlite) {}
 
+/** Migrace se aplikují postupně a jen jednou (tabulka schema_migrations). Nové změny schématu přidávat na konec. */
+const MIGRATIONS: { id: number; sql: string }[] = [
+  { id: 1, sql: SCHEMA_V1 },
+  { id: 2, sql: `
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS next_sync_at timestamptz;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS fail_count int NOT NULL DEFAULT 0;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS silence_hours int;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS last_silence_alarm_at timestamptz;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+    ALTER TABLE tenants ADD COLUMN IF NOT EXISTS retention_days int;
+    ALTER TABLE intake_sources ADD COLUMN IF NOT EXISTS hmac_secret text;
+    CREATE TABLE IF NOT EXISTS worker_state (id text PRIMARY KEY, last_tick_at timestamptz, last_retention_at timestamptz);
+    CREATE TABLE IF NOT EXISTS webhook_endpoints (
+      id text PRIMARY KEY, tenant_id text NOT NULL REFERENCES tenants(id), url text NOT NULL, secret text,
+      events text[] NOT NULL DEFAULT '{}');
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id text PRIMARY KEY, tenant_id text NOT NULL, endpoint_id text NOT NULL, event text NOT NULL, lead_id text,
+      payload jsonb NOT NULL, status text NOT NULL DEFAULT 'pending', attempts int NOT NULL DEFAULT 0,
+      next_attempt_at timestamptz NOT NULL, last_error text, created_at timestamptz NOT NULL);
+    CREATE INDEX IF NOT EXISTS wd_due ON webhook_deliveries (next_attempt_at) WHERE status='pending';
+    CREATE TABLE IF NOT EXISTS tenant_audit (
+      id text PRIMARY KEY, tenant_id text NOT NULL, at timestamptz NOT NULL, actor text NOT NULL, type text NOT NULL, data jsonb NOT NULL DEFAULT '{}');
+    CREATE INDEX IF NOT EXISTS leads_tenant_received ON leads (tenant_id, received_at DESC);
+    CREATE INDEX IF NOT EXISTS events_lead ON lead_events (lead_id, at);
+  ` },
+];
+
+export async function migrate(exec: (sql: string) => Promise<unknown>, query: (sql: string, p?: any[]) => Promise<any[]>) {
+  await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (id int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
+  const done = new Set((await query(`SELECT id FROM schema_migrations`)).map((r) => r.id));
+  for (const m of MIGRATIONS) {
+    if (done.has(m.id)) continue;
+    await exec(m.sql);
+    await query(`INSERT INTO schema_migrations (id) VALUES ($1)`, [m.id]);
+  }
+}
+
+export abstract class Db implements Q {
+  abstract query<T = any>(sql: string, params?: any[]): Promise<T[]>;
+  /** Transakce: při výjimce se vše vrátí zpět. */
+  abstract tx<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+
+  /** PGlite (PostgreSQL v procesu): bez dataDir v paměti, s dataDir na disku. Jedna instance aplikace. */
   static async open(dataDir?: string): Promise<Db> {
     const pg = new PGlite(dataDir);
-    await pg.exec(SCHEMA);
-    return new Db(pg);
+    await migrate((x) => pg.exec(x), async (x, p = []) => (await pg.query(x, p)).rows);
+    return new PgliteDb(pg);
   }
+}
 
+class PgliteDb extends Db {
+  constructor(readonly pg: PGlite) { super(); }
   async query<T = any>(sql: string, params: any[] = []): Promise<T[]> {
     return (await this.pg.query<T>(sql, params)).rows;
   }
-
-  /** Transakce: při výjimce se vše vrátí zpět. */
-  async tx<T>(fn: (q: Q) => Promise<T>): Promise<T> {
+  tx<T>(fn: (q: Q) => Promise<T>): Promise<T> {
     return this.pg.transaction((t) =>
-      fn({ query: async (sql: string, params: any[] = []) => (await t.query(sql, params)).rows as any }),
-    );
+      fn({ query: async (sql: string, params: any[] = []) => (await t.query(sql, params)).rows as any }));
   }
 }

@@ -1,5 +1,5 @@
 {
-  "tenant": { "id": "t1", "name": "Moje firma", "tz": "Europe/Prague" },
+  "tenant": { "id": "t1", "name": "Moje firma", "tz": "Europe/Prague", "retentionDays": 90 },
   "users": [
     { "id": "me", "name": "Já", "email": "ja@example.com", "role": "owner" },
     { "id": "kolega", "name": "Kolega", "email": "kolega@example.com", "role": "agent", "managerId": "me" }
@@ -12,8 +12,9 @@
     { "id": "r1", "priority": 1, "name": "Vše kolegovi", "contains": [], "department": "Obchod", "assigneeIds": ["kolega"], "policyId": "sla1" }
   ],
   "mailboxes": [
-    { "id": "mb-intake", "provider": "gmail", "address": "poptavky@example.com", "purpose": "intake" },
+    { "id": "mb-intake", "provider": "gmail", "address": "poptavky@example.com", "purpose": "intake", "silenceHours": 48 },
     { "id": "mb-kolega", "provider": "gmail", "address": "kolega@example.com", "purpose": "agent", "userId": "kolega" }
   ],
-  "intakeSources": [ { "id": "web", "name": "Formulář na webu", "token": "ZMĚNIT-na-dlouhy-nahodny-retezec" } ]
+  "intakeSources": [ { "id": "web", "name": "Formulář na webu", "token": "ZMĚNIT-na-dlouhy-nahodny-retezec", "hmacSecret": "VOLITELNE-dlouhy-tajny-retezec" } ],
+  "webhooks": [ { "id": "crm", "url": "https://crm.example.com/hooks/leadwatch", "secret": "dlouhy-tajny-retezec-pro-podpis", "events": ["lead.created", "lead.escalated", "lead.reply_detected"] } ]
 }

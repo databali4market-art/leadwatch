@@ -23,13 +23,14 @@ export async function enqueue(q: Q, now: Date, n: { tenantId: string; userId: st
 export const MAX_ATTEMPTS = 8;
 
 /** Outbox: odeslání s opakováním a rostoucí pauzou (30 s, 60 s, 120 s, …). */
-export async function deliver(db: Db, notifier: Notifier, now: Date) {
+export async function deliver(db: Db, notifier: Notifier, now: Date, baseUrl?: string) {
   const due = await db.query(
     `SELECT n.*, u.email, u.name AS uname FROM notifications n JOIN users u ON u.id=n.user_id
       WHERE n.status='pending' AND n.next_attempt_at<=$1 ORDER BY n.created_at LIMIT 50`, [now]);
   for (const n of due) {
     try {
-      await notifier.send({ email: n.email, name: n.uname }, n.subject, n.body);
+      const link = baseUrl && n.lead_id ? `\n\nOtevřít v LeadWatch: ${baseUrl}/#lead=${n.lead_id}` : '';
+      await notifier.send({ email: n.email, name: n.uname }, n.subject, n.body + link);
       await db.query(`UPDATE notifications SET status='sent', attempts=attempts+1 WHERE id=$1`, [n.id]);
     } catch (e: any) {
       const attempts = n.attempts + 1;

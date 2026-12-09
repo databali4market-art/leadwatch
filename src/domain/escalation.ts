@@ -70,3 +70,38 @@ export async function checkHealth(db: Db, now: Date): Promise<number> {
   }
   return stale.length;
 }
+
+const SILENCE_REALARM_H = 24;
+
+/** Detekce ticha: intake schránka, do které nic nedorazilo déle než `silence_hours`, může znamenat rozbitý formulář nebo spam filtr. */
+export async function checkSilence(db: Db, now: Date): Promise<number> {
+  const boxes = await db.query(
+    `SELECT m.*, coalesce((SELECT max(received_at) FROM raw_messages r WHERE r.mailbox_id=m.id AND r.folder='inbox'), m.created_at) AS last_msg
+       FROM mailboxes m WHERE m.purpose='intake' AND m.silence_hours IS NOT NULL
+        AND (m.last_silence_alarm_at IS NULL OR m.last_silence_alarm_at < $1)`, [new Date(+now - SILENCE_REALARM_H * 3600_000)]);
+  let n = 0;
+  for (const mb of boxes) {
+    if (+now - +mb.last_msg < mb.silence_hours * 3600_000) continue;
+    n++;
+    await db.tx(async (q) => {
+      for (const uid of await managersOf(q, mb.tenant_id)) {
+        await enqueue(q, now, { tenantId: mb.tenant_id, userId: uid, kind: 'silence',
+          subject: `Do schránky ${mb.address} nepřišla žádná poptávka ${mb.silence_hours}+ h`,
+          body: 'Zkontrolujte, že formulář na webu odesílá e-maily (SPF/DKIM, spam filtr) a že webhook funguje. Pokud je to běžné (víkend, svátky), upravte limit v konfiguraci.' });
+      }
+      await q.query(`UPDATE mailboxes SET last_silence_alarm_at=$2 WHERE id=$1`, [mb.id, now]);
+    });
+  }
+  return n;
+}
+
+/** Retence: smaže surové zprávy starší než tenants.retention_days a odeslaná upozornění starší než 90 dní. Běží nejvýš jednou denně. */
+export async function runRetention(db: Db, now: Date): Promise<boolean> {
+  const [st] = await db.query(`SELECT last_retention_at FROM worker_state WHERE id='main'`);
+  if (st?.last_retention_at && +now - +st.last_retention_at < 23 * 3600_000) return false;
+  await db.query(`DELETE FROM raw_messages r USING tenants t WHERE r.tenant_id=t.id AND t.retention_days IS NOT NULL AND r.received_at < $1::timestamptz - (t.retention_days || ' days')::interval`, [now]);
+  await db.query(`DELETE FROM notifications WHERE status='sent' AND created_at < $1`, [new Date(+now - 90 * 86400_000)]);
+  await db.query(`DELETE FROM webhook_deliveries WHERE status='sent' AND created_at < $1`, [new Date(+now - 30 * 86400_000)]);
+  await db.query(`INSERT INTO worker_state (id, last_retention_at) VALUES ('main',$1) ON CONFLICT (id) DO UPDATE SET last_retention_at=$1`, [now]);
+  return true;
+}

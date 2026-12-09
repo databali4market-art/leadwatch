@@ -3,6 +3,7 @@ import type { Q } from '../db.js';
 import { addBusinessMinutes, type SlaHours } from './sla.js';
 import { route } from './routing.js';
 import { enqueue } from './notifier.js';
+import { enqueueWebhooks } from './outbound.js';
 
 export const id = () => globalThis.crypto.randomUUID();
 export type Status = 'new' | 'unassigned' | 'claimed' | 'answered' | 'won' | 'lost' | 'spam';
@@ -11,6 +12,7 @@ export const OPEN: Status[] = ['new', 'unassigned'];
 export async function audit(q: Q, tenantId: string, leadId: string, at: Date, actor: string, type: string, data: object = {}) {
   await q.query(`INSERT INTO lead_events (id, lead_id, tenant_id, at, actor, type, data) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
     [id(), leadId, tenantId, at, actor, type, JSON.stringify(data)]);
+  await enqueueWebhooks(q, at, tenantId, leadId, type, actor, data);
 }
 
 export async function loadPolicy(q: Q, policyId: string, tz: string) {
@@ -143,4 +145,48 @@ export async function close(q: Q, now: Date, a: Actor, leadId: string, outcome: 
   if (!isMgr(a) && l.owner_id !== a.id) throw new Forbidden('cizí poptávka');
   await q.query(`UPDATE leads SET status=$2, next_escalation_at=NULL, updated_at=$3 WHERE id=$1`, [l.id, outcome, now]);
   await audit(q, a.tenant_id, l.id, now, a.id, 'closed', { outcome });
+}
+
+export async function note(q: Q, now: Date, a: Actor, leadId: string, text: string) {
+  const l = await getLead(q, a, leadId);
+  if (!isMgr(a) && l.owner_id && l.owner_id !== a.id) throw new Forbidden('cizí poptávka');
+  const t = text.trim();
+  if (!t || t.length > 2000) throw new Forbidden('poznámka musí mít 1–2000 znaků');
+  await audit(q, a.tenant_id, l.id, now, a.id, 'note', { text: t });
+}
+
+export async function tenantAudit(q: Q, tenantId: string, now: Date, actor: string, type: string, data: object = {}) {
+  await q.query(`INSERT INTO tenant_audit (id, tenant_id, at, actor, type, data) VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, [id(), tenantId, now, actor, type, JSON.stringify(data)]);
+}
+
+/** GDPR: export všech údajů o jednom leadu (jen majitel účtu). Záznam o exportu bez osobních údajů jde do tenant_audit. */
+export async function exportLead(q: Q, now: Date, a: Actor, leadId: string) {
+  if (a.role !== 'owner') throw new Forbidden('jen majitel účtu');
+  const l = await getLead(q, a, leadId);
+  const events = await q.query(`SELECT at, actor, type, data FROM lead_events WHERE lead_id=$1 ORDER BY at, id`, [l.id]);
+  const keys = [l.dedupe_key, ...events.filter((e) => e.type === 'merged').map((e) => e.data.dedupeKey)];
+  const raw = (await Promise.all(keys.filter((k) => k?.startsWith('msg:')).map(async (k) => {
+    const [, mb, ...rest] = k.split(':');
+    return q.query(`SELECT mailbox_id, message_id, folder, from_addr, subject, body, received_at FROM raw_messages WHERE mailbox_id=$1 AND message_id=$2`, [mb, rest.join(':')]);
+  }))).flat();
+  await tenantAudit(q, a.tenant_id, now, a.id, 'lead_exported', { leadId: l.id });
+  return { exportedAt: now, lead: l, events, rawMessages: raw };
+}
+
+/** GDPR: smazání leadu a všeho, co se k němu váže (události, upozornění, fronta webhooků, surové zprávy). */
+export async function eraseLead(q: Q, now: Date, a: Actor, leadId: string) {
+  if (a.role !== 'owner') throw new Forbidden('jen majitel účtu');
+  const l = await getLead(q, a, leadId);
+  const evs = await q.query(`SELECT data FROM lead_events WHERE lead_id=$1 AND type='merged'`, [l.id]);
+  for (const k of [l.dedupe_key, ...evs.map((e) => e.data.dedupeKey)]) {
+    if (!k?.startsWith('msg:')) continue;
+    const [, mb, ...rest] = k.split(':');
+    await q.query(`DELETE FROM raw_messages WHERE mailbox_id=$1 AND message_id=$2`, [mb, rest.join(':')]);
+  }
+  await q.query(`DELETE FROM webhook_deliveries WHERE lead_id=$1`, [l.id]);
+  await q.query(`DELETE FROM notifications WHERE lead_id=$1`, [l.id]);
+  await q.query(`DELETE FROM escalations WHERE lead_id=$1`, [l.id]);
+  await q.query(`DELETE FROM lead_events WHERE lead_id=$1`, [l.id]);
+  await q.query(`DELETE FROM leads WHERE id=$1`, [l.id]);
+  await tenantAudit(q, a.tenant_id, now, a.id, 'lead_erased', { leadId: l.id });
 }

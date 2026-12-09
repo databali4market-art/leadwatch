@@ -14,7 +14,7 @@ export async function ingestMessage(q: Q, now: Date, mb: MailboxRef, m: MailMess
     `INSERT INTO raw_messages (mailbox_id, message_id, tenant_id, folder, from_addr, subject, body, received_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING message_id`,
     // soukromí: u odeslaných zpráv se obsah neukládá
-    [mb.id, m.id, mb.tenant_id, m.folder, m.from, m.subject, isSent ? null : m.body, m.receivedAt]);
+    [mb.id, m.id, mb.tenant_id, m.folder, m.from, m.subject, isSent ? null : m.body.slice(0, 100_000), m.receivedAt]);
   if (ins.length === 0) return 'duplicate';
 
   if (isSent) return detectReply(q, now, mb, m);
@@ -47,13 +47,30 @@ async function detectReply(q: Q, now: Date, mb: MailboxRef, m: MailMessage): Pro
   return hit ? 'reply' : 'ignored';
 }
 
-/** Jeden průchod synchronizace schránky. Kurzor se uloží až po zpracování všech zpráv. */
-export async function syncMailbox(db: Db, provider: { fetchChanges: Function }, now: Date, mb: MailboxRef) {
+const LEASE_MS = 2 * 60_000, MAX_BACKOFF_MS = 15 * 60_000;
+
+/**
+ * Jeden průchod synchronizace schránky. Nájem (lease) zajistí, že jednu schránku čte vždy jen jeden worker;
+ * po chybě se další pokus odkládá exponenciálně (30 s … 15 min), u limitu poskytovatele (429) podle Retry-After.
+ * Kurzor se ukládá až po zpracování všech zpráv.
+ */
+export async function syncMailbox(db: Db, provider: { fetchChanges: Function }, now: Date, mb: MailboxRef): Promise<'ok' | 'error' | 'skipped'> {
+  const got = await db.query(
+    `UPDATE mailboxes SET lease_until=$2 WHERE id=$1 AND (lease_until IS NULL OR lease_until<=$3) AND (next_sync_at IS NULL OR next_sync_at<=$3) RETURNING *`,
+    [mb.id, new Date(+now + LEASE_MS), now]);
+  if (!got.length) return 'skipped';
+  const box = got[0];
   try {
-    const { messages, nextCursor } = await provider.fetchChanges(mb);
-    for (const m of messages) await db.tx((q) => ingestMessage(q, now, mb, m));
-    await db.query(`UPDATE mailboxes SET cursor=$2, last_sync_ok_at=$3, last_error=NULL WHERE id=$1`, [mb.id, nextCursor, now]);
+    const { messages, nextCursor } = await provider.fetchChanges(box);
+    for (const m of messages) await db.tx((q) => ingestMessage(q, now, box, m));
+    await db.query(`UPDATE mailboxes SET cursor=$2, last_sync_ok_at=$3, last_error=NULL, fail_count=0, next_sync_at=NULL, lease_until=NULL WHERE id=$1`, [mb.id, nextCursor, now]);
+    return 'ok';
   } catch (e: any) {
-    await db.query(`UPDATE mailboxes SET last_error=$2 WHERE id=$1`, [mb.id, String(e.message)]);
+    const fails = (box.fail_count ?? 0) + 1;
+    const retryAfter = Number(String(e.message).match(/zkusit za (\d+) s/)?.[1]);
+    const wait = Math.min(Number.isFinite(retryAfter) ? retryAfter * 1000 : 30_000 * 2 ** (fails - 1), MAX_BACKOFF_MS);
+    await db.query(`UPDATE mailboxes SET last_error=$2, fail_count=$3, next_sync_at=$4, lease_until=NULL WHERE id=$1`,
+      [mb.id, String(e.message).slice(0, 500), fails, new Date(+now + wait)]);
+    return 'error';
   }
 }

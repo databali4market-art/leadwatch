@@ -13,8 +13,7 @@ for (const f of ['pglite.wasm', 'pglite.data', 'initdb.wasm']) {
   try { cpSync(`node_modules/@electric-sql/pglite/dist/${f}`, `docs/${f}`); } catch {}
 }
 const html = readFileSync('public/index.html', 'utf8')
-  .replace('</body>', '<script type="module" src="./browser.js"></script>\n</body>')
-  .replace('Nikdo nezůstane bez odpovědi.', 'Ukázka se smyšlenými daty – běží celá v prohlížeči a po obnovení stránky se smaže.');
+  .replace('</body>', '<script type="module" src="./browser.js"></script>\n</body>');
 writeFileSync('docs/index.html', html);
-cpSync('public/theme.css', 'docs/theme.css');
+for (const f of ['theme.css', 'app.css', 'app.js']) cpSync(`public/${f}`, `docs/${f}`);
 writeFileSync('docs/.nojekyll', '');

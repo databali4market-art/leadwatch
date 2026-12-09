@@ -49,6 +49,8 @@ pravidla a lhůty. E-mail uživatele musí odpovídat účtu, kterým se přihl�
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | Microsoft (čtení pošty, přihlášení, odesílání). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_REFRESH_TOKENS` | Google (čtení pošty, přihlášení). Alternativně Workspace: `GOOGLE_SA_EMAIL`, `GOOGLE_SA_KEY` (domain-wide delegation). |
 | `NOTIFY_MODE` | `graph` (+ `NOTIFY_FROM` = servisní schránka), `smtp` (+ `SMTP_URL`, `NOTIFY_FROM`), nebo nic = jen do logu. |
+| `DATABASE_URL` | Skutečný PostgreSQL (`postgresql://…`), doporučeno pro ostrý provoz; bez ní se použije PGlite na disku (`DATA_DIR`). |
+| `TRUST_PROXY` | `true`, když běží za reverzní proxy / load balancerem (aby fungovaly limity podle IP). |
 | `TICK_SECONDS` | Interval workeru (výchozí 30). |
 
 SMTP např. Gmail s heslem aplikace: `SMTP_URL=smtps://uzivatel%40gmail.com:HESLO@smtp.gmail.com`.
@@ -59,7 +61,8 @@ npm install && npm start            # lokálně
 docker build -t leadwatch . && docker run -p 3000:3000 -v $PWD/data:/data -v $PWD/cfg:/config --env-file .env leadwatch
 ```
 Přihlášení vyžaduje **HTTPS adresu dostupnou z internetu** (hosting, nebo pro zkoušku tunel typu Cloudflare Tunnel / ngrok).
-Jedna instance (jeden worker, databáze na disku) – víc workerů zatím ne.
+S PostgreSQL (`docker compose up -d --build`, viz `docker-compose.yml` a `.env.example`) lze spustit víc instancí: schránky se zamykají, eskalace se nezdvojí. S PGlite jen jedna instance.
+Monitoring: `GET /healthz` vrací 503, když worker 3 minuty neproběhl – napojte na UptimeRobot / Azure Monitor.
 
 ## 6. Vyzkoušení
 1. Otevřete `BASE_URL` → přihlásit → uvidíte seznam (prázdný).
@@ -78,7 +81,6 @@ Jedna instance (jeden worker, databáze na disku) – víc workerů zatím ne.
 
 ## Co zatím chybí / na co si dát pozor
 - Nezkoušeno na živých API (zejména filtr data u Odeslaných v Graph a limity); první běh může odhalit chyby.
-- Chybí HMAC podpis a omezení počtu požadavků u webhooku, monitoring workeru, detekce „ticha", export/výmaz leadu (GDPR), retence.
-- Jedna instance s databází na disku (PGlite); pro víc workerů je potřeba PostgreSQL.
+- Nově v configu: `retentionDays` (tenant), `silenceHours` (schránka intake), `hmacSecret` (zdroj webhooku), `webhooks` (odchozí do CRM) – viz `config.example.json`.
 - Čtete skutečnou poštu: u cizích schránek jen s vědomím jejich majitelů.
 - `config.json`, `.env`, tokeny a klíče nikdy do (veřejného!) repa.

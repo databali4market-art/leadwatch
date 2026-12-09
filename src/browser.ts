@@ -7,6 +7,7 @@ import { createApi } from './api.js';
 import { seedDemo } from './seed.js';
 import { makeSim } from './demoSim.js';
 
+(window as any).__demo = true;
 (window as any).__ready = (async () => {
   const db = await Db.open();
   await seedDemo(db, { always: true });

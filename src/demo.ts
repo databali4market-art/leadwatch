@@ -11,6 +11,7 @@ await seedDemo(db, { always: true }); // v demu 24/7, ať jde lhůty posouvat tl
 const clock = new Clock();
 const sim = makeSim(db, clock, new FakeProvider(), new MemoryNotifier());
 const app = buildApp({ db, clock, devAuth: true, dev: sim });
+void sim.run();
 setInterval(() => sim.run().catch(console.error), 30_000).unref();
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });

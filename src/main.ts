@@ -15,7 +15,8 @@ import type { MailProvider } from './providers/types.js';
 const env = process.env;
 const need = (k: string) => env[k] ?? (() => { throw new Error(`Chybí proměnná prostředí ${k}`); })();
 
-const db = await Db.open(env.DATA_DIR ?? './.pgdata');
+// DATABASE_URL = skutečný PostgreSQL (doporučeno pro ostrý provoz, víc workerů); jinak PGlite na disku (jedna instance)
+const db = env.DATABASE_URL ? await (await import('./db.postgres.js')).PostgresDb.connect(env.DATABASE_URL) : await Db.open(env.DATA_DIR ?? './.pgdata');
 await loadConfig(db, JSON.parse(readFileSync(env.CONFIG_FILE ?? './config.json', 'utf8')));
 
 const by: Record<string, MailProvider> = {};
@@ -40,7 +41,7 @@ const notifier =
 const baseUrl = (env.BASE_URL ?? `http://localhost:${env.PORT ?? 3000}`).replace(/\/$/, '');
 const providers = providersFromEnv(env);
 if (!providers.length) console.warn('Není nakonfigurované přihlášení (GOOGLE_* nebo MS_CLIENT_*). Nikdo se nepřihlásí.');
-const app = buildApp({ db, clock: new Clock(), auth: { secret: need('SESSION_SECRET'), baseUrl, providers } });
+const app = buildApp({ db, clock: new Clock(), auth: { secret: need('SESSION_SECRET'), baseUrl, providers }, trustProxy: env.TRUST_PROXY === 'true' });
 
 const provider = new MultiProvider(by);
 const clock = new Clock();
@@ -48,7 +49,7 @@ let running = false;
 async function loop() {
   if (running) return;
   running = true;
-  try { await tick(db, { provider, notifier, now: clock.now() }); }
+  try { await tick(db, { provider, notifier, now: clock.now(), baseUrl }); }
   catch (e) { console.error('tick selhal:', e); }
   finally { running = false; }
 }

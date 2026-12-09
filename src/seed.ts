@@ -1,5 +1,5 @@
 import type { Db } from './db.js';
-import { sha256hex } from './api.js';
+import { sha256hex } from './crypto.js';
 
 /** Demo klient: autosalon se dvěma odděleními, 30/120/480min eskalace. */
 export async function seedDemo(db: Db, opts: { always?: boolean } = {}) {

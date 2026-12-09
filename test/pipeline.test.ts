@@ -29,6 +29,7 @@ describe('pipeline', () => {
     await s.run();
     expect(await s.leads()).toHaveLength(0);
     s.provider.failing = false;
+    s.clock.advance(1); // po chybě se další pokus odkládá (30 s)
     await s.run();
     expect(await s.leads()).toHaveLength(1);
   });

@@ -1,29 +1,27 @@
 /*
  * BRANDING KLIENTA – upravuje se jen tento soubor.
- * Stačí změnit --brand (hlavní barva) a případně název/logo v index.html (BRAND).
- * Odstíny (hover, světlé pozadí, okraje) se dopočítají automaticky.
+ * Stačí změnit --brand (hlavní barva) a případně --brand-ink (barva textu na ní; u světlých značek tmavá).
+ * Odstíny (hover, světlé pozadí, okraje) se dopočítají automaticky. Název a logo: BRAND v app.js.
  * Stavové barvy (zelená/oranžová/červená) jsou záměrně mimo značku, aby se nepletly.
  */
 :root {
-  --brand: #2f5bea;          /* hlavní barva: tlačítka, odkazy, aktivní položky */
-  --brand-ink: #ffffff;      /* barva textu na hlavní barvě (u světlých značek tmavá) */
-  --radius: 12px;            /* zaoblení karet a tlačítek */
+  --brand: #2f5bea;
+  --brand-ink: #ffffff;
+  --radius: 12px;
   --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 
-  /* neutrální plochy (světlý režim) */
-  --bg: #f4f5f8;
-  --surface: #ffffff;
-  --ink: #161b26;
-  --muted: #667085;
-  --line: #e4e7ee;
-
-  /* stavy */
-  --ok: #178a4c;      --ok-soft: #e3f5ea;
-  --warn: #b86e00;    --warn-soft: #fff2d9;
-  --bad: #c9302c;     --bad-soft: #fde8e7;
+  --bg: #f4f5f8; --surface: #ffffff; --ink: #161b26; --muted: #667085; --line: #e4e7ee;
+  --ok: #178a4c;   --ok-soft: #e3f5ea;
+  --warn: #b86e00; --warn-soft: #fff2d9;
+  --bad: #c9302c;  --bad-soft: #fde8e7;
+}
+/* tmavý režim: automaticky podle systému, ručně přepínačem v hlavičce (data-theme) */
+:root[data-theme="dark"] {
+  --bg: #0f121a; --surface: #181c27; --ink: #eef0f6; --muted: #98a2b3; --line: #2a3040;
+  --ok: #4cc380; --ok-soft: #12301f; --warn: #f0b04a; --warn-soft: #3a2a0c; --bad: #ff7a73; --bad-soft: #3d1816;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f121a; --surface: #181c27; --ink: #eef0f6; --muted: #98a2b3; --line: #2a3040;
     --ok: #4cc380; --ok-soft: #12301f; --warn: #f0b04a; --warn-soft: #3a2a0c; --bad: #ff7a73; --bad-soft: #3d1816;
   }
