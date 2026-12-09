@@ -14,6 +14,7 @@ for (const f of ['pglite.wasm', 'pglite.data', 'initdb.wasm']) {
 }
 const html = readFileSync('public/index.html', 'utf8')
   .replace('</body>', '<script type="module" src="./browser.js"></script>\n</body>')
-  .replace('<span class="tag">prototyp · smyšlená data</span>', '<span class="tag">prototyp · smyšlená data · běží celé v prohlížeči, data se po obnovení stránky smažou</span>');
+  .replace('Nikdo nezůstane bez odpovědi.', 'Ukázka se smyšlenými daty – běží celá v prohlížeči a po obnovení stránky se smaže.');
 writeFileSync('docs/index.html', html);
+cpSync('public/theme.css', 'docs/theme.css');
 writeFileSync('docs/.nojekyll', '');

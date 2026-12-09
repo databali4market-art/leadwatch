@@ -9,6 +9,10 @@ Vychází z dokumentu *LeadWatch – zadání a technická dokumentace (koncept 
 https://databali4market-art.github.io/leadwatch/ – celý backend (PGlite) běží přímo v prohlížeči, data jsou jen v paměti
 vaší karty (každý má vlastní kopii, po obnovení stránky se smažou). Sestavení: `npm run build:pages` → `docs/`.
 
+## Přizpůsobení značce klienta
+
+Barvy, zaoblení a písmo jsou v jednom souboru `public/theme.css` (hlavně `--brand` a `--brand-ink`), název a logo v `BRAND` na začátku skriptu v `public/index.html`. Odstíny se dopočítají. Rychlé vyzkoušení bez editace: přidej `?brand=e4002b` k adrese, nebo použij vzorníky v panelu Simulace.
+
 ## Spuštění
 
 ```bash
