@@ -9,7 +9,7 @@ export interface MailMessage {
   body: string;
   receivedAt: Date;
 }
-export interface MailboxRef { id: string; tenant_id: string; address: string; purpose: 'intake' | 'agent'; user_id: string | null; cursor: string | null }
+export interface MailboxRef { id: string; provider?: string; last_sync_ok_at?: Date | null; tenant_id: string; address: string; purpose: 'intake' | 'agent'; user_id: string | null; cursor: string | null }
 export interface MailProvider {
   /** Změny od kurzoru; kurzor se ukládá až po zpracování stránky. */
   fetchChanges(mailbox: MailboxRef): Promise<{ messages: MailMessage[]; nextCursor: string }>;

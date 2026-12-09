@@ -8,7 +8,8 @@
     "demo": "tsx src/demo.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:pages": "node build-pages.mjs"
+    "build:pages": "node build-pages.mjs",
+    "start": "tsx src/main.ts"
   },
   "engines": {
     "node": ">=22"
@@ -17,10 +18,12 @@
     "@electric-sql/pglite": "^0.6.3",
     "@fastify/static": "^11.0.0",
     "fastify": "^5.12.8",
+    "nodemailer": "^10.6.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

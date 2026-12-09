@@ -17,7 +17,7 @@ Barvy, zaoblení a písmo jsou v jednom souboru `public/theme.css` (hlavně `--b
 
 ```bash
 npm install
-npm test          # 27 testů nad PGlite (PostgreSQL v procesu)
+npm test          # 41 testů nad PGlite (PostgreSQL v procesu)
 npm run typecheck
 npm run demo      # http://localhost:3000, webhook token: demo-token
 ```
@@ -32,6 +32,10 @@ Webhook:
 curl -XPOST localhost:3000/ingest/demo-token -H 'content-type: application/json' \
   -d '{"submissionId":"1","name":"Jan","email":"jan@example.com","subject":"nové vozy","message":"Dotaz"}'
 ```
+
+## Ostrý provoz na skutečných schránkách
+
+Viz **[SETUP.md](SETUP.md)** – Gmail i Microsoft 365, přihlášení přes Google/Microsoft, odesílání upozornění, `npm start`.
 
 ## Co prototyp pokrývá (čísla = FR ze zadání)
 
@@ -53,10 +57,10 @@ curl -XPOST localhost:3000/ingest/demo-token -H 'content-type: application/json'
 
 ## Co v prototypu NENÍ (záměrně)
 
-- **Microsoft Graph a Gmail provider** – je jen rozhraní `MailProvider` a `FakeProvider`.
-  Nejdřív ověřit na testovacím M365 tenantu (fáze 1 roadmapy).
-- Produkční přihlášení (Entra ID / Google OIDC), onboarding, RLS v databázi, HMAC podpis a rate limit webhooku.
-- Reálné odeslání notifikací (Graph `Mail.Send`), monitoring workeru, detekce „ticha", export/výmaz leadu (GDPR).
+- **Microsoft Graph a Gmail provider** jsou napsané (`src/providers/`) a otestované jen proti simulovaným odpovědím;
+  na živých službách neběžely.
+- Onboarding klienta, RLS v databázi, HMAC podpis a rate limit webhooku.
+- Monitoring workeru, detekce „ticha", export/výmaz leadu (GDPR).
 - Databáze je PGlite (jeden proces); pro víc workerů je potřeba skutečný PostgreSQL – SQL je kompatibilní
   (`FOR UPDATE SKIP LOCKED`, PK `(lead, step)` pro jednorázové kroky).
 - Mazání surových zpráv (retence) – lhůta k rozhodnutí.

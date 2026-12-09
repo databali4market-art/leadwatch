@@ -188,6 +188,15 @@ const q=new URLSearchParams(location.search).get('brand'),saved=localStorage.get
 if(q&&/^[0-9a-f]{6}$/i.test(q))setBrand('#'+q);else if(saved)setBrand(saved);else setBrand(SWATCHES[0]);
 window.addEventListener('DOMContentLoaded',async()=>{await window.__ready;
  const r=await fetch('api/me',{headers:{'x-user-id':'olga'}}).then(r=>r.json());
+ if(r.error||!r.users)return loginScreen();
  for(const u of r.users){users[u.id]=u.name;$('#who').append(new Option(`${u.name} (${{owner:'majitel',manager:'vedoucí',agent:'obchodník'}[u.role]})`,u.id))}
+ if(r.mode==='session'){ // ostrý provoz: identita z přihlášení, přepínač uživatelů se nepoužívá
+  const me=r.users.find(u=>u.id===r.me.id);$('#who').replaceChildren(new Option(me.name,me.id));$('#who').disabled=true;
+  $('.who').append(h('button',{className:'btn',onclick:async()=>{await fetch('auth/logout',{method:'POST'});location.reload()}},'Odhlásit'));$('#sim').hidden=true}
  $('#who').onchange=load;load();setInterval(load,5000)});
+async function loginScreen(){
+ const ps=await fetch('auth/providers').then(r=>r.json()).catch(()=>[]);
+ $('.wrap').replaceChildren(h('div',{className:'empty'},h('b',{},'Přihlaste se'),'Použijte pracovní účet, který správce přidal do LeadWatch.',
+  h('div',{className:'btns',style:'justify-content:center;margin-top:16px'},...(ps.length?ps.map(p=>h('a',{className:'btn p',href:'auth/'+p.id,style:'text-decoration:none'},'Přihlásit přes '+p.label)):[h('span',{},'Přihlášení není nakonfigurováno.')]))));
+ $('.who').hidden=true}
 </script></body></html>

@@ -1,0 +1,19 @@
+{
+  "tenant": { "id": "t1", "name": "Moje firma", "tz": "Europe/Prague" },
+  "users": [
+    { "id": "me", "name": "Já", "email": "ja@example.com", "role": "owner" },
+    { "id": "kolega", "name": "Kolega", "email": "kolega@example.com", "role": "agent", "managerId": "me" }
+  ],
+  "slaPolicies": [
+    { "id": "sla1", "name": "Výchozí", "openMin": 480, "closeMin": 1020, "always": false,
+      "steps": [ { "afterMin": 30, "target": "owner" }, { "afterMin": 120, "target": "manager" }, { "afterMin": 480, "target": "account_owner" } ] }
+  ],
+  "routingRules": [
+    { "id": "r1", "priority": 1, "name": "Vše kolegovi", "contains": [], "department": "Obchod", "assigneeIds": ["kolega"], "policyId": "sla1" }
+  ],
+  "mailboxes": [
+    { "id": "mb-intake", "provider": "gmail", "address": "poptavky@example.com", "purpose": "intake" },
+    { "id": "mb-kolega", "provider": "gmail", "address": "kolega@example.com", "purpose": "agent", "userId": "kolega" }
+  ],
+  "intakeSources": [ { "id": "web", "name": "Formulář na webu", "token": "ZMĚNIT-na-dlouhy-nahodny-retezec" } ]
+}

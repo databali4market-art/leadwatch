@@ -39,3 +39,4 @@ export async function deliver(db: Db, notifier: Notifier, now: Date) {
     }
   }
 }
+

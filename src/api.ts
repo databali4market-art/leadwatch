@@ -16,11 +16,11 @@ const Webhook = z.object({
   fields: z.record(z.string(), z.string()).optional(), submittedAt: z.string().datetime().optional(),
 });
 
-export interface ApiOpts { db: Db; clock: Clock; devAuth?: boolean; dev?: { simulate: (kind: string, body: any) => Promise<any> } }
+export interface ApiOpts { db: Db; clock: Clock; devAuth?: boolean; mode?: 'dev' | 'session'; dev?: { simulate: (kind: string, body: any) => Promise<any> } }
 export interface ApiReq { method: string; path: string; query?: Record<string, string>; headers: Record<string, string | undefined>; body?: any }
 export interface ApiRes { status: number; json: unknown }
 
-export function createApi({ db, clock, devAuth, dev }: ApiOpts) {
+export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
   async function actor(h: ApiReq['headers']): Promise<Actor> {
     if (!devAuth) throw new Forbidden('přihlášení není implementováno');
     const [u] = await db.query(`SELECT id, tenant_id, role FROM users WHERE id=$1`, [h['x-user-id'] ?? null]);
@@ -52,7 +52,7 @@ export function createApi({ db, clock, devAuth, dev }: ApiOpts) {
     }],
     ['GET', /^\/api\/me$/, async (r) => {
       const a = await actor(r.headers);
-      return { me: a, users: await db.query(`SELECT id, name, role FROM users WHERE tenant_id=$1 ORDER BY role DESC, name`, [a.tenant_id]) };
+      return { me: a, mode, users: await db.query(`SELECT id, name, role FROM users WHERE tenant_id=$1 ORDER BY role DESC, name`, [a.tenant_id]) };
     }],
     ['GET', /^\/api\/leads$/, async (r) => {
       const a = await actor(r.headers);
