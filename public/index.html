@@ -49,24 +49,24 @@ let now=Date.now();
 function left(l){if(!l.next_escalation_at)return h('span',{className:'mut'},'–');const m=Math.round((new Date(l.next_escalation_at)-now)/60000);
  return h('span',{className:m<0?'late':''},m<0?`po lhůtě ${-m} min`:`za ${m} min`)}
 async function load(){
- const st=await api('/api/stats');now=new Date(st.now).getTime();
+ const st=await api('api/stats');now=new Date(st.now).getTime();
  const by=Object.fromEntries(st.byStatus.map(x=>[x.status,x.n]));
  $('#stats').replaceChildren(...[['Čeká na reakci',(by.new||0)+(by.unassigned||0)],['Převzato / odpovězeno',(by.claimed||0)+(by.answered||0)],
   ['Medián reakce',st.medianResponseMin==null?'–':st.medianResponseMin+' min'],['Eskalací',st.escalations]]
   .map(([k,v])=>h('div',{className:'stat'},h('b',{},String(v)),h('span',{},k))));
- const ls=await api('/api/leads');
+ const ls=await api('api/leads');
  $('#empty').hidden=ls.length>0;
  $('#rows').replaceChildren(...ls.map(l=>{const tr=h('tr',{className:'row'+(l.id===sel?' sel':''),onclick:()=>{sel=l.id;load()}},
   h('td',{},l.contact_name||l.contact_email||'(neznámý)'),h('td',{},l.department||l.subject||''),h('td',{},l.owner_name||'—'),
   h('td',{},h('span',{className:'b '+l.status},ST[l.status])),h('td',{},left(l)));return tr}));
- const hs=await api('/api/health');
+ const hs=await api('api/health');
  $('#health').replaceChildren(...hs.map(b=>h('div',{},h('span',{className:'dot',style:'background:'+(b.ok?'var(--ok)':'var(--bad)')}),
   `${b.address} (${b.purpose}) · `+(b.lagMinutes==null?'zatím nesynchronizováno':`před ${b.lagMinutes} min`)+(b.last_error?` · ${b.last_error}`:''))));
  const l=ls.find(x=>x.id===sel);if(l)await detail(l);
 }
 async function detail(l){
- const ev=await api(`/api/leads/${l.id}/events`);const d=$('#detail');
- const go=(p,body)=>async()=>{const r=await api(`/api/leads/${l.id}/${p}`,{method:'POST',body:body||{}});if(r.error)alert(r.error);load()};
+ const ev=await api(`api/leads/${l.id}/events`);const d=$('#detail');
+ const go=(p,body)=>async()=>{const r=await api(`api/leads/${l.id}/${p}`,{method:'POST',body:body||{}});if(r.error)alert(r.error);load()};
  const open=['new','unassigned'].includes(l.status);
  d.replaceChildren(h('b',{},l.contact_name||'(bez jména)'),h('div',{className:'mut'},[l.contact_email,l.contact_phone].filter(Boolean).join(' · ')),
   h('div',{},h('span',{className:'b '+l.status},ST[l.status]),' ',l.department||'',l.parse_status!=='ok'?` · údaje: ${l.parse_status}`:''),
@@ -79,13 +79,13 @@ async function detail(l){
   h('h3',{},'Historie (audit)'),...ev.map(e=>h('div',{className:'ev'},h('time',{},fmt(e.at)+' '),`${e.type} · ${e.actor}`,
    h('span',{className:'mut'},Object.keys(e.data).length?' '+JSON.stringify(e.data):''))))
 }
-async function dev(kind,body){const r=await fetch('/dev/'+kind,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
+async function dev(kind,body){const r=await fetch('dev/'+kind,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})}).then(r=>r.json());
  $('#outbox').replaceChildren(h('b',{},'Odeslané notifikace (posledních 10): '),...(r.outbox||[]).map(n=>h('div',{},`→ ${n.to}: ${n.subject}`)));load()}
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const k=b.dataset.d;
  if(k==='form')dev('form');else if(k==='form-service')dev('form',{subject:'Servis a oprava',name:'Petra Svobodová',email:'petra@example.com',message:'Potřebuji termín servisu.'});
  else if(k==='form-none')dev('form',{subject:'Obecný dotaz',name:'Karel Dvořák',email:'karel@example.com',message:'Dobrý den, mám obecný dotaz.'});
  else if(k==='reply')dev('reply',{});else if(k.startsWith('adv'))dev('advance',{minutes:{adv30:31,adv120:90,adv480:360}[k]});
  else if(k==='outage'){outage=!outage;dev('outage',{on:outage})}});
-(async()=>{const r=await fetch('/api/me',{headers:{'x-user-id':'olga'}}).then(r=>r.json());window.users=r.users;
- for(const u of r.users)$('#who').append(new Option(`${u.name} (${u.role})`,u.id));$('#who').onchange=load;load();setInterval(load,5000)})();
+window.addEventListener('DOMContentLoaded',async()=>{await window.__ready;const r=await fetch('api/me',{headers:{'x-user-id':'olga'}}).then(r=>r.json());window.users=r.users;
+ for(const u of r.users)$('#who').append(new Option(`${u.name} (${u.role})`,u.id));$('#who').onchange=load;load();setInterval(load,5000)});
 </script></body></html>

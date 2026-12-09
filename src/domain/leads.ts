@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
+
 import type { Q } from '../db.js';
 import { addBusinessMinutes, type SlaHours } from './sla.js';
 import { route } from './routing.js';
 import { enqueue } from './notifier.js';
 
-export const id = () => randomUUID();
+export const id = () => globalThis.crypto.randomUUID();
 export type Status = 'new' | 'unassigned' | 'claimed' | 'answered' | 'won' | 'lost' | 'spam';
 export const OPEN: Status[] = ['new', 'unassigned'];
 

@@ -4,6 +4,11 @@ Hlídač poptávek nad e-mailem: zachytí poptávku (schránka / webhook), při�
 hlídá lhůtu v pracovní době a eskaluje (řešitel → vedoucí → majitel), dokud někdo nereaguje.
 Vychází z dokumentu *LeadWatch – zadání a technická dokumentace (koncept 0.2)*.
 
+## Živé demo
+
+https://databali4market-art.github.io/leadwatch/ – celý backend (PGlite) běží přímo v prohlížeči, data jsou jen v paměti
+vaší karty (každý má vlastní kopii, po obnovení stránky se smažou). Sestavení: `npm run build:pages` → `docs/`.
+
 ## Spuštění
 
 ```bash

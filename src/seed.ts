@@ -1,5 +1,5 @@
 import type { Db } from './db.js';
-import { hashToken } from './server.js';
+import { sha256hex } from './api.js';
 
 /** Demo klient: autosalon se dvěma odděleními, 30/120/480min eskalace. */
 export async function seedDemo(db: Db, opts: { always?: boolean } = {}) {
@@ -22,5 +22,5 @@ export async function seedDemo(db: Db, opts: { always?: boolean } = {}) {
     ('mb-eva','t1','fake','eva@novak-auto.example','agent')`);
   await db.query(`UPDATE mailboxes SET user_id='adam' WHERE id='mb-adam'`);
   await db.query(`UPDATE mailboxes SET user_id='eva' WHERE id='mb-eva'`);
-  await db.query(`INSERT INTO intake_sources (id,tenant_id,name,token_hash) VALUES ('src1','t1','Web – formulář',$1)`, [hashToken('demo-token')]);
+  await db.query(`INSERT INTO intake_sources (id,tenant_id,name,token_hash) VALUES ('src1','t1','Web – formulář',$1)`, [await sha256hex('demo-token')]);
 }
