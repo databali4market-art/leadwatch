@@ -1,0 +1,53 @@
+# LeadWatch – prototyp
+
+Hlídač poptávek nad e-mailem: zachytí poptávku (schránka / webhook), přiřadí ji řešiteli,
+hlídá lhůtu v pracovní době a eskaluje (řešitel → vedoucí → majitel), dokud někdo nereaguje.
+Vychází z dokumentu *LeadWatch – zadání a technická dokumentace (koncept 0.2)*.
+
+## Spuštění
+
+```bash
+npm install
+npm test          # 27 testů nad PGlite (PostgreSQL v procesu)
+npm run typecheck
+npm run demo      # http://localhost:3000, webhook token: demo-token
+```
+
+Demo běží s 24/7 lhůtou a simulovanou poštou; panel „Simulace" v UI umí poslat formulář,
+odpověď obchodníka, posunout čas (+31 min / +90 min / +6 h) a vyvolat výpadek pošty.
+Přihlášení je jen vývojové (hlavička `x-user-id`, přepínač v UI).
+
+Webhook:
+
+```bash
+curl -XPOST localhost:3000/ingest/demo-token -H 'content-type: application/json' \
+  -d '{"submissionId":"1","name":"Jan","email":"jan@example.com","subject":"nové vozy","message":"Dotaz"}'
+```
+
+## Co prototyp pokrývá (čísla = FR ze zadání)
+
+| FR | Stav | Kde |
+|---|---|---|
+| FR-3 webhook, idempotence | ✅ | `src/server.ts`, `domain/leads.ts` |
+| FR-4 parsování kontaktu, nerozpoznané se nezahodí | ✅ | `domain/parsing.ts` |
+| FR-5 směrování, rozdělení podle vytížení | ✅ | `domain/routing.ts` |
+| FR-6 stavy | ✅ | `domain/leads.ts` |
+| FR-7 SLA v pracovní době, české svátky, eskalace | ✅ | `domain/sla.ts`, `escalation.ts` |
+| FR-8 detekce odpovědi z Odeslaných (obsah se neukládá) | ✅ (simulovaná pošta) | `domain/ingest.ts` |
+| FR-9 „Zpracovávám", zápis telefonátu | ✅ API + UI | `domain/leads.ts` |
+| FR-10 audit | ✅ | `lead_events` |
+| FR-11 outbox s opakováním (8 pokusů) | ✅ (jen `MemoryNotifier`) | `domain/notifier.ts` |
+| FR-12 opětovné spuštění lhůty | ✅ | `ingest.ts` |
+| FR-13 webové rozhraní | 🟡 jednoduchý prototyp | `public/index.html` |
+| Alarm nesynchronizující se schránky (15 min / 6 h) | ✅ | `escalation.ts` |
+| Sloučení e-mail + webhook (10 min okno) | ✅ | `domain/leads.ts` |
+
+## Co v prototypu NENÍ (záměrně)
+
+- **Microsoft Graph a Gmail provider** – je jen rozhraní `MailProvider` a `FakeProvider`.
+  Nejdřív ověřit na testovacím M365 tenantu (fáze 1 roadmapy).
+- Produkční přihlášení (Entra ID / Google OIDC), onboarding, RLS v databázi, HMAC podpis a rate limit webhooku.
+- Reálné odeslání notifikací (Graph `Mail.Send`), monitoring workeru, detekce „ticha", export/výmaz leadu (GDPR).
+- Databáze je PGlite (jeden proces); pro víc workerů je potřeba skutečný PostgreSQL – SQL je kompatibilní
+  (`FOR UPDATE SKIP LOCKED`, PK `(lead, step)` pro jednorázové kroky).
+- Mazání surových zpráv (retence) – lhůta k rozhodnutí.
