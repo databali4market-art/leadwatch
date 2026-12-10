@@ -33,13 +33,15 @@ const initials = n => (n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join(''
 const ago = m => m < 1 ? 'právě teď' : m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 const fmt = d => new Date(d).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 const isOpen = l => l.status === 'new' || l.status === 'unassigned';
-const overdue = l => isOpen(l) && l.next_escalation_at && new Date(l.next_escalation_at) < S.now;
+// po lhůtě = už proběhla aspoň jedna eskalace, nebo termín další právě uplynul (stejně jako v Přehledu)
+const overdue = l => isOpen(l) && (l.escalation_step > 0 || (l.next_escalation_at && new Date(l.next_escalation_at) < S.now));
 
 function sla(l) {
   if (!l.next_escalation_at) return h('div', { class: 'sla mut' }, ['claimed', 'answered'].includes(l.status) ? 'Lhůta zastavena' : '—');
   const end = new Date(l.next_escalation_at) - S.now, tot = Math.max(new Date(l.next_escalation_at) - new Date(l.sla_started_at), 1);
   const m = Math.round(end / 60000), pct = Math.min(100, Math.max(4, 100 * (1 - end / tot)));
-  return h('div', { class: 'sla' + (m < 0 ? ' late' : pct > 75 ? ' soon' : '') }, h('div', { class: 't' }, m < 0 ? `po lhůtě ${ago(-m)}` : `zbývá ${ago(m)}`), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${m < 0 ? 100 : pct}%` })));
+  const esc = l.escalation_step > 0 && m >= 0;
+  return h('div', { class: 'sla' + (m < 0 || esc ? ' late' : pct > 75 ? ' soon' : '') }, h('div', { class: 't' }, m < 0 ? `po lhůtě ${ago(-m)}` : esc ? `po lhůtě · další za ${ago(m)}` : `zbývá ${ago(m)}`), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${m < 0 ? 100 : pct}%` })));
 }
 
 /* ---- navigace ---- */
@@ -81,7 +83,7 @@ function renderLeads() {
   const main = $('#main'), keepQ = document.activeElement?.id === 'q';
   put(main, 
     h('h2', {}, 'Poptávky'), h('p', { class: 'sub' }, S.mode === 'demo' ? 'Ukázka se smyšlenými daty – běží celá v prohlížeči a po obnovení stránky se smaže.' : 'Nikdo nezůstane bez odpovědi.'),
-    h('div', { class: 'kpis' }, kp('Čeká na reakci', wait.length), kp('Po lhůtě', late, late ? 'alert' : ''), kp('Medián reakce', st.medianResponseMin == null ? '–' : st.medianResponseMin + ' min'), kp('Dodržení lhůt', st.slaCompliance == null ? '–' : st.slaCompliance + ' %', st.slaCompliance >= 90 ? 'good' : '', 'poptávky bez eskalace')),
+    h('div', { class: 'kpis' }, kp('Čeká na reakci', wait.length), kp('Po lhůtě', late, late ? 'alert' : ''), kp('Medián reakce', mm(st.medianResponseMin)), kp('Dodržení lhůt', st.slaCompliance == null ? '–' : st.slaCompliance + ' %', st.slaCompliance >= 90 ? 'good' : '', 'poptávky bez eskalace')),
     h('div', { class: 'bar' },
       h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([k, t, f]) => h('button', { class: 'tab', role: 'tab', 'aria-selected': S.tab === k, onclick: () => { S.tab = k; S.cur = -1; render(); } }, t, h('em', {}, String(S.leads.filter(f).length))))),
       h('span', { class: 'sp' }),

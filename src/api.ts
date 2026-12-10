@@ -72,7 +72,7 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
     }],
     ['GET', /^\/api\/leads\/([^/]+)\/events$/, async (r, m) => {
       const a = await actor(r.headers);
-      return db.query(`SELECT at, actor, type, data FROM lead_events WHERE lead_id=$1 AND tenant_id=$2 ORDER BY at, id`, [m[1], a.tenant_id]);
+      return db.query(`SELECT at, actor, type, data FROM lead_events WHERE lead_id=$1 AND tenant_id=$2 ORDER BY at, (type <> 'created'), id`, [m[1], a.tenant_id]);
     }],
     ['POST', /^\/api\/leads\/([^/]+)\/claim$/, tx((q, a, id, _b, now) => claim(q, now, a, id))],
     ['POST', /^\/api\/leads\/([^/]+)\/respond$/, tx((q, a, id, b, now) => {
