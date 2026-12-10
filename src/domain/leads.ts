@@ -8,6 +8,7 @@ import { enqueueWebhooks } from './outbound.js';
 export const id = () => globalThis.crypto.randomUUID();
 export type Status = 'new' | 'unassigned' | 'claimed' | 'answered' | 'won' | 'lost' | 'spam';
 export const OPEN: Status[] = ['new', 'unassigned'];
+export const CLOSED: Status[] = ['won', 'lost', 'spam'];
 
 export async function audit(q: Q, tenantId: string, leadId: string, at: Date, actor: string, type: string, data: object = {}) {
   await q.query(`INSERT INTO lead_events (id, lead_id, tenant_id, at, actor, type, data) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
@@ -52,8 +53,11 @@ export async function createLead(q: Q, now: Date, n: NewLead): Promise<'created'
   }
 
   const [tenant] = await q.query(`SELECT * FROM tenants WHERE id=$1`, [n.tenantId]);
-  const r = await route(q, n.tenantId, `${n.subject ?? ''}\n${n.message ?? ''}\n${Object.values(n.fields ?? {}).join('\n')}`);
-  const policyId = r.policyId ?? (await q.query(`SELECT id FROM sla_policies WHERE tenant_id=$1 ORDER BY id LIMIT 1`, [n.tenantId]))[0].id;
+  // směruje se podle předmětu, zprávy a polí formuláře, ne podle kontaktu (jinak by „nov" chytlo zákazníka Nováka)
+  const contact = new Set([n.name, n.email, n.phone].filter(Boolean).map((x) => x!.toLowerCase()));
+  const extra = Object.values(n.fields ?? {}).filter((v) => !contact.has(v.toLowerCase()) && !/@/.test(v));
+  const r = await route(q, n.tenantId, `${n.subject ?? ''}\n${n.message ?? ''}\n${extra.join('\n')}`);
+  const policyId = r.policyId ?? (await defaultPolicy(q, n.tenantId));
   const { hours, steps } = await loadPolicy(q, policyId, tenant.tz);
   const leadId = id();
   const status: Status = r.assigneeId ? 'new' : 'unassigned';
@@ -79,8 +83,15 @@ export async function createLead(q: Q, now: Date, n: NewLead): Promise<'created'
   return 'created';
 }
 
+async function defaultPolicy(q: Q, tenantId: string): Promise<string> {
+  const [p] = await q.query(`SELECT id FROM sla_policies WHERE tenant_id=$1 ORDER BY active DESC, id LIMIT 1`, [tenantId]);
+  if (!p) throw new Error(`klient ${tenantId} nemá žádnou SLA politiku`);
+  return p.id;
+}
+
+/** Vedoucí a majitelé (aktivní). */
 export async function managersOf(q: Q, tenantId: string): Promise<string[]> {
-  const rows = await q.query(`SELECT id FROM users WHERE tenant_id=$1 AND role IN ('manager','owner') ORDER BY role DESC, id`, [tenantId]);
+  const rows = await q.query(`SELECT id FROM users WHERE tenant_id=$1 AND active AND role IN ('manager','owner') ORDER BY role DESC, id`, [tenantId]);
   return rows.map((r) => r.id);
 }
 
@@ -91,6 +102,12 @@ export async function markResponded(q: Q, now: Date, lead: any, by: string | nul
        responded_by=coalesce(responded_by,$4), owner_id=coalesce(owner_id,$4), updated_at=$5 WHERE id=$1`,
     [lead.id, status, at, by, now]);
   await audit(q, lead.tenant_id, lead.id, now, by ?? 'system', type, data);
+}
+
+/** Zákazník napsal další zprávu k poptávce, na kterou se ještě nereagovalo: nevzniká duplicita, jen záznam v historii. */
+export async function appendCustomerMessage(q: Q, now: Date, lead: any, subject: string, at: Date) {
+  await q.query(`UPDATE leads SET updated_at=$2 WHERE id=$1`, [lead.id, now]);
+  await audit(q, lead.tenant_id, lead.id, now, 'system', 'customer_message', { subject: subject.slice(0, 300), at });
 }
 
 /** Zákazník píše znovu po odpovědi: lhůta běží od začátku (FR-12). */
@@ -107,6 +124,7 @@ export async function reopen(q: Q, now: Date, lead: any, at: Date) {
 export interface Actor { id: string; tenant_id: string; role: 'owner' | 'manager' | 'agent' }
 export class Forbidden extends Error {}
 export class NotFound extends Error {}
+export class BadRequest extends Error {}
 
 async function getLead(q: Q, a: Actor, leadId: string) {
   const [l] = await q.query(`SELECT * FROM leads WHERE id=$1 AND tenant_id=$2`, [leadId, a.tenant_id]);
@@ -126,14 +144,19 @@ export async function claim(q: Q, now: Date, a: Actor, leadId: string) {
 export async function respond(q: Q, now: Date, a: Actor, leadId: string, channel: string, note?: string) {
   const l = await getLead(q, a, leadId);
   if (!isMgr(a) && l.owner_id && l.owner_id !== a.id) throw new Forbidden('cizí poptávka');
+  if (CLOSED.includes(l.status)) { // uzavřenou poptávku zápis kontaktu znovu neotevře, jen se zapíše do historie
+    await audit(q, l.tenant_id, l.id, now, a.id, 'responded', { channel, note });
+    return;
+  }
   await markResponded(q, now, l, a.id, 'answered', 'responded', { channel, note });
 }
 
 export async function assign(q: Q, now: Date, a: Actor, leadId: string, userId: string) {
   if (!isMgr(a)) throw new Forbidden('jen vedoucí');
   const l = await getLead(q, a, leadId);
-  const [u] = await q.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2`, [userId, a.tenant_id]);
+  const [u] = await q.query(`SELECT id FROM users WHERE id=$1 AND tenant_id=$2 AND active`, [userId, a.tenant_id]);
   if (!u) throw new NotFound('user');
+  if (l.owner_id === userId) return;
   await q.query(`UPDATE leads SET owner_id=$2, status=CASE WHEN status='unassigned' THEN 'new' ELSE status END, updated_at=$3 WHERE id=$1`, [l.id, userId, now]);
   await audit(q, a.tenant_id, l.id, now, a.id, 'assigned', { owner: userId, by: 'manual' });
   await enqueue(q, now, { tenantId: a.tenant_id, userId, leadId: l.id, kind: 'new_lead',
@@ -143,7 +166,8 @@ export async function assign(q: Q, now: Date, a: Actor, leadId: string, userId: 
 export async function close(q: Q, now: Date, a: Actor, leadId: string, outcome: 'won' | 'lost' | 'spam') {
   const l = await getLead(q, a, leadId);
   if (!isMgr(a) && l.owner_id !== a.id) throw new Forbidden('cizí poptávka');
-  await q.query(`UPDATE leads SET status=$2, next_escalation_at=NULL, updated_at=$3 WHERE id=$1`, [l.id, outcome, now]);
+  if (l.status === outcome) return;
+  await q.query(`UPDATE leads SET status=$2, next_escalation_at=NULL, owner_id=coalesce(owner_id,$4), updated_at=$3 WHERE id=$1`, [l.id, outcome, now, a.id]);
   await audit(q, a.tenant_id, l.id, now, a.id, 'closed', { outcome });
 }
 
@@ -151,7 +175,7 @@ export async function note(q: Q, now: Date, a: Actor, leadId: string, text: stri
   const l = await getLead(q, a, leadId);
   if (!isMgr(a) && l.owner_id && l.owner_id !== a.id) throw new Forbidden('cizí poptávka');
   const t = text.trim();
-  if (!t || t.length > 2000) throw new Forbidden('poznámka musí mít 1–2000 znaků');
+  if (!t || t.length > 2000) throw new BadRequest('poznámka musí mít 1–2000 znaků');
   await audit(q, a.tenant_id, l.id, now, a.id, 'note', { text: t });
 }
 

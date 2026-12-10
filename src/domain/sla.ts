@@ -41,7 +41,7 @@ function localParts(d: Date, tz: string) {
 }
 
 /** Místní datum a minuta dne → okamžik (UTC). */
-function zonedToUtc(y: number, m: number, d: number, min: number, tz: string): Date {
+export function zonedToUtc(y: number, m: number, d: number, min: number, tz: string): Date {
   const target = Date.UTC(y, m - 1, d, 0, min);
   let guess = target;
   for (let i = 0; i < 3; i++) {

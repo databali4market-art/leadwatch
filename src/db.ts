@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS intake_sources (
 
 
 /** Migrace se aplikují postupně a jen jednou (tabulka schema_migrations). Nové změny schématu přidávat na konec. */
-const MIGRATIONS: { id: number; sql: string }[] = [
+export const MIGRATIONS: { id: number; sql: string }[] = [
   { id: 1, sql: SCHEMA_V1 },
   { id: 2, sql: `
     ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS lease_until timestamptz;
@@ -88,6 +88,15 @@ const MIGRATIONS: { id: number; sql: string }[] = [
     CREATE INDEX IF NOT EXISTS leads_tenant_received ON leads (tenant_id, received_at DESC);
     CREATE INDEX IF NOT EXISTS events_lead ON lead_events (lead_id, at);
   ` },
+  { id: 3, sql: `
+    -- položky odebrané z konfigurace se deaktivují (historie zůstává), nemažou
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+    ALTER TABLE mailboxes ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+    ALTER TABLE sla_policies ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+    CREATE INDEX IF NOT EXISTS notif_due ON notifications (next_attempt_at) WHERE status='pending';
+    CREATE INDEX IF NOT EXISTS leads_contact ON leads (tenant_id, lower(contact_email));
+    CREATE INDEX IF NOT EXISTS leads_owner_open ON leads (tenant_id, owner_id) WHERE status IN ('new','unassigned','claimed');
+  ` },
 ];
 
 export async function migrate(exec: (sql: string) => Promise<unknown>, query: (sql: string, p?: any[]) => Promise<any[]>) {
@@ -104,6 +113,8 @@ export abstract class Db implements Q {
   abstract query<T = any>(sql: string, params?: any[]): Promise<T[]>;
   /** Transakce: při výjimce se vše vrátí zpět. */
   abstract tx<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+  /** Uzavře spojení (při ukončení procesu). */
+  abstract close(): Promise<void>;
 
   /** PGlite (PostgreSQL v procesu): bez dataDir v paměti, s dataDir na disku. Jedna instance aplikace. */
   static async open(dataDir?: string): Promise<Db> {
@@ -122,4 +133,5 @@ class PgliteDb extends Db {
     return this.pg.transaction((t) =>
       fn({ query: async (sql: string, params: any[] = []) => (await t.query(sql, params)).rows as any }));
   }
+  close() { return this.pg.close(); }
 }

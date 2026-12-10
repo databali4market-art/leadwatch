@@ -28,7 +28,7 @@ Můžete použít oba najednou (u každé schránky v configu je `provider`).
    Čte se jen `gmail.readonly`; u schránek typu `agent` se zpracovává jen složka Odeslané.
 
 ## 2B. Microsoft 365
-1. https://entra.microsoft.com → *App registrations → New* (single tenant). Poznamenat `MS_TENANT_ID`, `MS_CLIENT_ID`.
+1. https://entra.microsoft.com → *App registrations → New* (single tenant). Poznamenat `MS_TENANT_ID` (**Directory (tenant) ID – GUID**, ne název domény; bez něj se přihlášení přes Microsoft z bezpečnostních důvodů nezapne), `MS_CLIENT_ID`.
 2. *Certificates & secrets* → nový secret → `MS_CLIENT_SECRET`.
 3. *API permissions → Microsoft Graph → Application permissions*: **Mail.Read**, **Mail.Send** (odesílání upozornění) → *Grant admin consent*.
 4. **Zužte přístup jen na vybrané schránky** (jinak app čte celý tenant!): Exchange Online – Application Access Policy
@@ -38,12 +38,23 @@ Můžete použít oba najednou (u každé schránky v configu je `provider`).
 ## 3. `config.json`
 Zkopírujte `config.example.json` → `config.json` (je v `.gitignore`, **nedávat do repa**) a upravte uživatele, schránky,
 pravidla a lhůty. E-mail uživatele musí odpovídat účtu, kterým se přihlásí. Konfigurace se při startu zapíše do databáze
-(kurzory schránek se nemažou; odebrané položky se nemažou, jen se přestanou aktualizovat).
+(kurzory schránek zůstávají; při změně adresy schránky se kurzor vynuluje). Při chybě (např. překlep v id řešitele)
+aplikace nenastartuje a vypíše, co je špatně.
+
+**Odebrání z konfigurace** (po restartu): uživatel se deaktivuje – nepřihlásí se, nedostává upozornění ani poptávky
+(eskalace jdou jeho vedoucímu), historie zůstane. Schránka se přestane číst. Pravidla, tokeny webhooků a odchozí
+webhooky se smažou. Při odchodu zaměstnance tedy stačí ho odebrat a restartovat.
+
+**Odpovědi ze sdílené schránky**: odpovídá-li se zákazníkům přímo ze sdílené schránky, přidejte ji podruhé jako `agent`
+(bez `userId`), aby se četla i její Odeslaná pošta:
+```json
+{ "id": "mb-intake-sent", "provider": "graph", "address": "poptavky@firma.cz", "purpose": "agent" }
+```
 
 ## 4. Proměnné prostředí
 | Proměnná | Význam |
 |---|---|
-| `SESSION_SECRET` | **Povinná.** Náhodný řetězec (`openssl rand -base64 32`). |
+| `SESSION_SECRET` | **Povinná**, aspoň 32 znaků (`openssl rand -base64 32`). |
 | `BASE_URL` | Veřejná adresa, např. `https://leadwatch.example.com` (kvůli přihlášení). |
 | `CONFIG_FILE`, `DATA_DIR` | Cesta ke configu (výchozí `./config.json`) a k datům (`./.pgdata`, **zálohovat**). |
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | Microsoft (čtení pošty, přihlášení, odesílání). |
@@ -78,6 +89,8 @@ Monitoring: `GET /healthz` vrací 503, když worker 3 minuty neproběhl – napo
 4. Pro rychlé vyzkoušení eskalací dejte v configu krátké kroky (`afterMin` 2, 5, 10) a `"always": true`.
 5. Webhook: `curl -XPOST https://VAŠE-ADRESA/ingest/<token> -H 'content-type: application/json' -d '{"submissionId":"1","name":"Jan","email":"jan@example.com","message":"Test"}'`.
 6. Stav schránek vidíte v UI vpravo nahoře; chyby synchronizace jsou ve sloupci `mailboxes.last_error`.
+
+Ukončení: aplikace na `SIGTERM` dokončí rozběhnutý průchod workeru a zavře databázi (bezpečné pro `docker stop` i nasazení nové verze).
 
 ## Co zatím chybí / na co si dát pozor
 - Nezkoušeno na živých API (zejména filtr data u Odeslaných v Graph a limity); první běh může odhalit chyby.

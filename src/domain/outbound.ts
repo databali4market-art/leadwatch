@@ -24,9 +24,15 @@ export async function enqueueWebhooks(q: Q, now: Date, tenantId: string, leadId:
 }
 
 export async function deliverWebhooks(db: Db, now: Date, f: typeof fetch = fetch) {
+  // zabrání dvojímu doručení při více workerech (stejný princip jako outbox upozornění)
+  const claimed = await db.query(
+    `UPDATE webhook_deliveries SET next_attempt_at=$2 WHERE id IN (
+        SELECT id FROM webhook_deliveries WHERE status='pending' AND next_attempt_at<=$1 ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED)
+      RETURNING id`, [now, new Date(+now + 5 * 60_000)]);
+  if (!claimed.length) return;
   const due = await db.query(
     `SELECT d.*, e.url, e.secret FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id=d.endpoint_id
-      WHERE d.status='pending' AND d.next_attempt_at<=$1 ORDER BY d.created_at LIMIT 50`, [now]);
+      WHERE d.id = ANY($1) ORDER BY d.created_at`, [claimed.map((c) => c.id)]);
   for (const d of due) {
     const body = JSON.stringify(d.payload);
     try {

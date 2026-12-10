@@ -10,10 +10,10 @@ import { deliverWebhooks } from './domain/outbound.js';
  * Bezpečné pouštět z více workerů současně (nájem schránek, SKIP LOCKED u eskalací).
  */
 export async function tick(db: Db, deps: { provider: MailProvider; notifier: Notifier; now: Date; baseUrl?: string; fetch?: typeof fetch }) {
-  const boxes = await db.query(`SELECT id FROM mailboxes ORDER BY id`);
+  const boxes = await db.query(`SELECT id FROM mailboxes WHERE active ORDER BY id`);
   for (const { id } of boxes) {
     const [mb] = await db.query(`SELECT * FROM mailboxes WHERE id=$1`, [id]);
-    await syncMailbox(db, deps.provider, deps.now, mb);
+    await syncMailbox(db, deps.provider, deps.now, mb); // chyby jedné schránky se zapíší k ní a nezastaví ostatní
   }
   const escalated = await runEscalations(db, deps.now);
   await checkHealth(db, deps.now);

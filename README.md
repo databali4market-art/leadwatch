@@ -17,7 +17,7 @@ Barvy, zaoblení a písmo jsou v jednom souboru `public/theme.css` (hlavně `--b
 
 ```bash
 npm install
-npm test          # 58 testů (včetně skutečného PostgreSQL ovladače) nad PGlite (PostgreSQL v procesu)
+npm test          # 80 testů (včetně skutečného PostgreSQL ovladače) nad PGlite (PostgreSQL v procesu)
 npm run typecheck
 npm run demo      # http://localhost:3000, webhook token: demo-token
 ```
@@ -55,7 +55,8 @@ Viz **[SETUP.md](SETUP.md)** – Gmail i Microsoft 365, přihlášení přes Goo
 | FR-10 audit | ✅ | `lead_events` |
 | FR-11 outbox s opakováním (8 pokusů) | ✅ (jen `MemoryNotifier`) | `domain/notifier.ts` |
 | FR-12 opětovné spuštění lhůty | ✅ | `ingest.ts` |
-| FR-13 webové rozhraní | 🟡 jednoduchý prototyp | `public/index.html` |
+| FR-13 webové rozhraní | ✅ seznam, detail, přehled pro vedení, nastavení (jen čtení) | `public/` |
+| FR-18 reporty podle osob a oddělení, volitelné období, CSV | ✅ | `GET /api/reports`, záložka Přehled |
 | Alarm nesynchronizující se schránky (15 min / 6 h) | ✅ | `escalation.ts` |
 | Sloučení e-mail + webhook (10 min okno) | ✅ | `domain/leads.ts` |
 
@@ -63,8 +64,6 @@ Viz **[SETUP.md](SETUP.md)** – Gmail i Microsoft 365, přihlášení přes Goo
 
 - **Microsoft Graph a Gmail provider** jsou napsané (`src/providers/`) a otestované jen proti simulovaným odpovědím;
   na živých službách neběžely.
-- Onboarding klienta, RLS v databázi, HMAC podpis a rate limit webhooku.
-- Monitoring workeru, detekce „ticha", export/výmaz leadu (GDPR).
-- Databáze je PGlite (jeden proces); pro víc workerů je potřeba skutečný PostgreSQL – SQL je kompatibilní
-  (`FOR UPDATE SKIP LOCKED`, PK `(lead, step)` pro jednorázové kroky).
-- Mazání surových zpráv (retence) – lhůta k rozhodnutí.
+- Onboarding klienta v UI (konfigurace je v `config.json`), row-level security v databázi.
+- Napojení `/healthz` na externí alerting (UptimeRobot, Azure Monitor) – endpoint je hotový.
+- Víc klientů (tenantů) v jedné instanci přes UI; kód je tenant-aware, přihlášení zatím jen pro jednoho klienta.

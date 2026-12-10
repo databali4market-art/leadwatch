@@ -1,0 +1,13 @@
+# nikdy do obrazu: tajemství, lokální data a konfigurace klienta
+.env
+.env.*
+!.env.example
+config.json
+*.key
+.pgdata
+data
+cfg
+node_modules
+.git
+docs
+*.png

@@ -9,6 +9,8 @@ export class PostgresDb extends Db {
 
   static async connect(url: string, opts: { max?: number } = {}): Promise<PostgresDb> {
     const pool = new pg.Pool({ connectionString: url, max: opts.max ?? 10 });
+    // chyba nečinného spojení (restart databáze) nesmí shodit proces; pool si vytvoří nové
+    pool.on('error', (e) => console.error('PostgreSQL: chyba nečinného spojení:', e.message));
     const db = new PostgresDb(pool);
     // migrace pod advisory zámkem, aby se při současném startu více instancí nepraly
     const c = await pool.connect();
@@ -41,5 +43,5 @@ export class PostgresDb extends Db {
     }
   }
 
-  close() { return this.pool.end(); }
+  async close() { await this.pool.end(); }
 }

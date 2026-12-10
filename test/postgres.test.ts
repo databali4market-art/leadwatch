@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { PostgresDb } from '../src/db.postgres.js';
+import { MIGRATIONS } from '../src/db.js';
+const MIGRATION_COUNT = MIGRATIONS.length;
 import { seedDemo } from '../src/seed.js';
 import { FixedClock } from '../src/clock.js';
 import { FakeProvider } from '../src/providers/fake.js';
@@ -28,10 +30,10 @@ describe('PostgresDb (ovladač pg přes PGlite socket)', () => {
       provider.push('adam@novak-auto.example', { id: 's1', folder: 'sent', from: 'adam@novak-auto.example', to: ['jan@example.com'], subject: 'Re', body: '', receivedAt: clock.now() });
       await run();
       expect((await db.query(`SELECT status FROM leads`))[0].status).toBe('answered');
-      expect((await db.query(`SELECT count(*)::int AS n FROM schema_migrations`))[0].n).toBe(2);
+      expect((await db.query(`SELECT count(*)::int AS n FROM schema_migrations`))[0].n).toBe(MIGRATION_COUNT);
       // druhé připojení (restart instance) migrace nezopakuje
       const db2 = await PostgresDb.connect('postgresql://postgres:postgres@127.0.0.1:54329/postgres', { max: 1 });
-      expect((await db2.query(`SELECT count(*)::int AS n FROM schema_migrations`))[0].n).toBe(2);
+      expect((await db2.query(`SELECT count(*)::int AS n FROM schema_migrations`))[0].n).toBe(MIGRATION_COUNT);
       await db2.close();
     } finally {
       await db.close();

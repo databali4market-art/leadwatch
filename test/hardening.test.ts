@@ -162,7 +162,7 @@ describe('funkce pro klienty', () => {
     const r = (await app.inject({ url: '/api/reports?days=30', headers: as('martin') })).json();
     expect(r.total).toMatchObject({ total: 2, responded: 1, breached: 1 });
     expect(r.byOwner[0]).toMatchObject({ name: 'Adam Obchodník', total: 2 });
-    expect(r.daily).toEqual([{ day: '2026-06-09', n: 2 }]);
+    expect(r.daily).toEqual([{ day: '2026-06-09', n: 2, responded: 1 }]);
     expect((await app.inject({ url: '/api/reports', headers: as('adam') })).statusCode).toBe(403);
     const st = (await app.inject({ url: '/api/stats', headers: as('olga') })).json();
     expect(st.slaCompliance).toBe(50);

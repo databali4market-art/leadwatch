@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { Db } from './db.js';
 import type { Clock } from './clock.js';
 import { sha256hex, hmacHex, safeEqual } from './crypto.js';
-import { createLead, claim, respond, assign, close, note, exportLead, eraseLead, Forbidden, NotFound, type Actor } from './domain/leads.js';
+import { zonedToUtc } from './domain/sla.js';
+import { createLead, claim, respond, assign, close, note, exportLead, eraseLead, Forbidden, NotFound, BadRequest, type Actor } from './domain/leads.js';
 
 export { sha256hex };
 
@@ -22,7 +23,7 @@ export interface ApiRes { status: number; json: unknown }
 export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
   async function actor(h: ApiReq['headers']): Promise<Actor> {
     if (!devAuth) throw new Forbidden('přihlášení není implementováno');
-    const [u] = await db.query(`SELECT id, tenant_id, role FROM users WHERE id=$1`, [h['x-user-id'] ?? null]);
+    const [u] = await db.query(`SELECT id, tenant_id, role FROM users WHERE id=$1 AND active`, [h['x-user-id'] ?? null]);
     if (!u) throw new Forbidden('neznámý uživatel');
     return u;
   }
@@ -56,14 +57,18 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
     }],
     ['GET', /^\/api\/me$/, async (r) => {
       const a = await actor(r.headers);
-      return { me: a, mode, users: await db.query(`SELECT id, name, role FROM users WHERE tenant_id=$1 ORDER BY role DESC, name`, [a.tenant_id]) };
+      return { me: a, mode, users: await db.query(`SELECT id, name, role, active FROM users WHERE tenant_id=$1 ORDER BY active DESC, role DESC, name`, [a.tenant_id]) };
     }],
     ['GET', /^\/api\/leads$/, async (r) => {
       const a = await actor(r.headers);
       const { status } = z.object({ status: z.string().optional() }).parse(r.query ?? {});
+      // otevřené poptávky vždy všechny (i staré), uzavřené jen za posledních 90 dní; víc ukazují reporty a export
       return db.query(
         `SELECT l.*, u.name AS owner_name FROM leads l LEFT JOIN users u ON u.id=l.owner_id
-          WHERE l.tenant_id=$1 AND ($2::text IS NULL OR l.status=$2) ORDER BY l.received_at DESC LIMIT 500`, [a.tenant_id, status ?? null]);
+          WHERE l.tenant_id=$1 AND ($2::text IS NULL OR l.status=$2)
+            AND (l.status IN ('new','unassigned','claimed') OR l.received_at >= $3)
+          ORDER BY (l.status IN ('new','unassigned','claimed')) DESC, l.received_at DESC LIMIT 2000`,
+        [a.tenant_id, status ?? null, new Date(+clock.now() - 90 * 86400_000)]);
     }],
     ['GET', /^\/api\/leads\/([^/]+)\/events$/, async (r, m) => {
       const a = await actor(r.headers);
@@ -79,7 +84,7 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
     ['GET', /^\/api\/health$/, async (r) => {
       const a = await actor(r.headers);
       const now = clock.now();
-      const boxes = await db.query(`SELECT address, purpose, last_sync_ok_at, last_error FROM mailboxes WHERE tenant_id=$1 ORDER BY address`, [a.tenant_id]);
+      const boxes = await db.query(`SELECT address, purpose, last_sync_ok_at, last_error FROM mailboxes WHERE tenant_id=$1 AND active ORDER BY address`, [a.tenant_id]);
       return boxes.map((b) => ({ ...b, lagMinutes: b.last_sync_ok_at ? Math.round((+now - +b.last_sync_ok_at) / 60000) : null,
         ok: !!b.last_sync_ok_at && +now - +b.last_sync_ok_at < 15 * 60000 }));
     }],
@@ -110,20 +115,63 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
     ['GET', /^\/api\/reports$/, async (r) => {
       const a = await actor(r.headers);
       if (a.role === 'agent') throw new Forbidden('jen vedoucí');
-      const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(r.query ?? {});
-      const since = new Date(+clock.now() - days * 86400_000);
-      const base = `FROM leads l WHERE l.tenant_id=$1 AND l.received_at >= $2`;
-      const agg = `count(*)::int AS total,
-        count(*) FILTER (WHERE l.first_response_at IS NOT NULL)::int AS responded,
-        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM escalations e WHERE e.lead_id=l.id))::int AS breached,
+      const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+      const p = z.object({ days: z.coerce.number().int().min(1).max(366).default(30), from: day.optional(), to: day.optional() }).parse(r.query ?? {});
+      const [{ tz }] = await db.query(`SELECT tz FROM tenants WHERE id=$1`, [a.tenant_id]);
+      const now = clock.now();
+      // období: buď posledních N dní, nebo from–to (celé dny v časové zóně klienta, „to" včetně)
+      const atMidnight = (d: string, plus = 0) => { const [y, m, dd] = d.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1, dd + plus)); return zonedToUtc(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 0, tz); };
+      const since = p.from ? atMidnight(p.from) : new Date(+now - p.days * 86400_000);
+      const until = p.to ? atMidnight(p.to, 1) : now;
+      if (+until <= +since) throw new BadRequest('konec období musí být po začátku');
+      if (+until - +since > 400 * 86400_000) throw new BadRequest('období může mít nejvýš 400 dní');
+      const args = [a.tenant_id, since, until];
+      const base = `FROM leads l WHERE l.tenant_id=$1 AND l.received_at >= $2 AND l.received_at < $3`;
+      // count(l.id) místo count(*), aby šlo použít i s LEFT JOIN (uživatel bez poptávek = 0)
+      const agg = `count(l.id)::int AS total,
+        count(l.id) FILTER (WHERE l.first_response_at IS NOT NULL)::int AS responded,
+        count(l.id) FILTER (WHERE l.status IN ('answered','won','lost'))::int AS resolved,
+        count(l.id) FILTER (WHERE l.status = 'won')::int AS won,
+        count(l.id) FILTER (WHERE l.status = 'lost')::int AS lost,
+        count(l.id) FILTER (WHERE l.status = 'spam')::int AS spam,
+        count(l.id) FILTER (WHERE l.status = 'claimed')::int AS in_progress,
+        count(l.id) FILTER (WHERE l.status IN ('new','unassigned'))::int AS waiting,
+        count(l.id) FILTER (WHERE EXISTS (SELECT 1 FROM escalations e WHERE e.lead_id=l.id))::int AS breached,
         round((percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM l.first_response_at - l.received_at)/60))::numeric, 1)::float AS median_min,
         round((percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM l.first_response_at - l.received_at)/60))::numeric, 1)::float AS p90_min`;
-      const [total] = await db.query(`SELECT ${agg} ${base}`, [a.tenant_id, since]);
-      const byOwner = await db.query(`SELECT coalesce(u.name,'Bez řešitele') AS name, ${agg} FROM leads l LEFT JOIN users u ON u.id=l.owner_id WHERE l.tenant_id=$1 AND l.received_at >= $2 GROUP BY u.name ORDER BY total DESC`, [a.tenant_id, since]);
-      const byDept = await db.query(`SELECT coalesce(l.department,'Bez oddělení') AS name, ${agg} ${base} GROUP BY l.department ORDER BY total DESC`, [a.tenant_id, since]);
-      const daily = await db.query(`SELECT to_char(l.received_at AT TIME ZONE (SELECT tz FROM tenants WHERE id=$1), 'YYYY-MM-DD') AS day, count(*)::int AS n ${base} GROUP BY 1 ORDER BY 1`, [a.tenant_id, since]);
-      const bySource = await db.query(`SELECT l.source AS name, count(*)::int AS n ${base} GROUP BY l.source`, [a.tenant_id, since]);
-      return { days, total, byOwner, byDept, daily, bySource };
+      // stav „teď" (bez ohledu na období): co kdo nemá vyřešené
+      const openNow = `SELECT owner_id,
+          count(*) FILTER (WHERE status IN ('new','unassigned'))::int AS waiting_now,
+          count(*) FILTER (WHERE status = 'claimed')::int AS in_progress_now,
+          count(*) FILTER (WHERE status IN ('new','unassigned') AND (escalation_step > 0 OR next_escalation_at <= $2))::int AS overdue_now,
+          min(received_at) AS oldest_open_at
+        FROM leads WHERE tenant_id=$1 AND status IN ('new','unassigned','claimed') GROUP BY owner_id`;
+      const nowCols = `coalesce(n.waiting_now,0) AS waiting_now, coalesce(n.in_progress_now,0) AS in_progress_now, coalesce(n.overdue_now,0) AS overdue_now, n.oldest_open_at`;
+      const [total] = await db.query(`SELECT ${agg} ${base}`, args);
+      const [current] = await db.query(`SELECT coalesce(sum(waiting_now),0)::int AS waiting_now, coalesce(sum(in_progress_now),0)::int AS in_progress_now,
+          coalesce(sum(overdue_now),0)::int AS overdue_now, min(oldest_open_at) AS oldest_open_at FROM (${openNow}) n`, [a.tenant_id, now]);
+      const people = await db.query(
+        `WITH n AS (${openNow.replace('$2', '$4')})
+         SELECT u.id, u.name, u.role, u.active, ${agg}, ${nowCols}
+           FROM users u
+           LEFT JOIN leads l ON l.owner_id=u.id AND l.tenant_id=$1 AND l.received_at >= $2 AND l.received_at < $3
+           LEFT JOIN n ON n.owner_id=u.id
+          WHERE u.tenant_id=$1
+          GROUP BY u.id, u.name, u.role, u.active, n.waiting_now, n.in_progress_now, n.overdue_now, n.oldest_open_at
+         HAVING count(l.id) > 0 OR coalesce(n.waiting_now,0) + coalesce(n.in_progress_now,0) > 0 OR (u.active AND u.role = 'agent')
+          ORDER BY coalesce(n.overdue_now,0) DESC, coalesce(n.waiting_now,0) DESC, count(l.id) DESC, u.name`, [...args, now]);
+      const [none] = await db.query(
+        `WITH n AS (${openNow.replace('$2', '$4')})
+         SELECT NULL AS id, 'Bez řešitele' AS name, NULL AS role, true AS active, ${agg}, ${nowCols}
+           FROM (SELECT 1) one LEFT JOIN leads l ON l.owner_id IS NULL AND l.tenant_id=$1 AND l.received_at >= $2 AND l.received_at < $3
+           LEFT JOIN n ON n.owner_id IS NULL
+          GROUP BY n.waiting_now, n.in_progress_now, n.overdue_now, n.oldest_open_at`, [...args, now]);
+      const byOwner = none && (none.total || none.waiting_now) ? [...people, none] : people;
+      const byDept = await db.query(`SELECT coalesce(l.department,'Bez oddělení') AS name, ${agg} ${base} GROUP BY l.department ORDER BY total DESC`, args);
+      const daily = await db.query(`SELECT to_char(l.received_at AT TIME ZONE $4, 'YYYY-MM-DD') AS day, count(*)::int AS n,
+          count(*) FILTER (WHERE l.first_response_at IS NOT NULL)::int AS responded ${base} GROUP BY 1 ORDER BY 1`, [...args, tz]);
+      const bySource = await db.query(`SELECT l.source AS name, count(*)::int AS n ${base} GROUP BY l.source`, args);
+      return { days: p.from ? Math.round((+until - +since) / 86400_000) : p.days, since, until, total, current, byOwner, byDept, daily, bySource };
     }],
     ['GET', /^\/api\/settings$/, async (r) => {
       const a = await actor(r.headers);
@@ -132,17 +180,17 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
       const [tenant] = await db.query(`SELECT name, tz, retention_days FROM tenants WHERE id=$1`, [t]);
       return {
         tenant,
-        policies: await db.query(`SELECT id, name, open_min, close_min, workdays, always, steps FROM sla_policies WHERE tenant_id=$1 ORDER BY id`, [t]),
+        policies: await db.query(`SELECT id, name, open_min, close_min, workdays, always, steps FROM sla_policies WHERE tenant_id=$1 AND active ORDER BY id`, [t]),
         rules: await db.query(`SELECT r.id, r.priority, r.name, r.contains, r.department, r.policy_id,
-            (SELECT coalesce(array_agg(u.name ORDER BY u.name), '{}') FROM users u WHERE u.id = ANY(r.assignee_ids)) AS assignees
+            (SELECT coalesce(array_agg(u.name ORDER BY u.name), '{}') FROM users u WHERE u.id = ANY(r.assignee_ids) AND u.active) AS assignees
           FROM routing_rules r WHERE r.tenant_id=$1 ORDER BY r.priority`, [t]),
-        mailboxes: await db.query(`SELECT id, provider, address, purpose, last_sync_ok_at, last_error, fail_count, silence_hours FROM mailboxes WHERE tenant_id=$1 ORDER BY purpose, address`, [t]),
+        mailboxes: await db.query(`SELECT id, provider, address, purpose, last_sync_ok_at, last_error, fail_count, silence_hours FROM mailboxes WHERE tenant_id=$1 AND active ORDER BY purpose, address`, [t]),
         sources: await db.query(`SELECT id, name, (hmac_secret IS NOT NULL) AS signed FROM intake_sources WHERE tenant_id=$1 ORDER BY name`, [t]),
         webhooks: await db.query(`SELECT e.id, e.url, e.events,
             (SELECT count(*)::int FROM webhook_deliveries d WHERE d.endpoint_id=e.id AND d.status='failed') AS failed,
             (SELECT count(*)::int FROM webhook_deliveries d WHERE d.endpoint_id=e.id AND d.status='pending') AS pending
           FROM webhook_endpoints e WHERE e.tenant_id=$1`, [t]),
-        users: await db.query(`SELECT id, name, email, role FROM users WHERE tenant_id=$1 ORDER BY role DESC, name`, [t]),
+        users: await db.query(`SELECT id, name, email, role, active FROM users WHERE tenant_id=$1 ORDER BY active DESC, role DESC, name`, [t]),
       };
     }],
   ] as typeof routes));
@@ -160,6 +208,7 @@ export function createApi({ db, clock, devAuth, dev, mode = 'dev' }: ApiOpts) {
         } catch (e: any) {
           if (e instanceof Forbidden) return { status: 403, json: { error: e.message } };
           if (e instanceof NotFound) return { status: 404, json: { error: e.message } };
+          if (e instanceof BadRequest) return { status: 400, json: { error: e.message } };
           if (e instanceof z.ZodError) return { status: 400, json: { error: e.flatten() } };
           console.error(e);
           return { status: 500, json: { error: 'internal' } };

@@ -14,6 +14,7 @@ export class GraphNotifier implements Notifier {
     const r = await this.f(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(this.from)}/sendMail`, {
       method: 'POST', headers: { authorization: `Bearer ${await this.auth.token()}`, 'content-type': 'application/json' },
       body: JSON.stringify({ message: { subject, body: { contentType: 'Text', content: body }, toRecipients: [{ emailAddress: { address: to.email } }] }, saveToSentItems: false }),
+      signal: AbortSignal.timeout(30_000),
     });
     if (!r.ok) throw new Error(`Graph sendMail ${r.status}`);
   }

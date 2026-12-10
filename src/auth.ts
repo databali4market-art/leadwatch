@@ -29,9 +29,11 @@ export function providersFromEnv(env: NodeJS.ProcessEnv): OidcProvider[] {
   const out: OidcProvider[] = [];
   if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
     out.push({ id: 'google', label: 'Google', authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET });
-  if (env.MS_CLIENT_ID && env.MS_CLIENT_SECRET) {
-    const tenant = env.MS_TENANT_ID ?? 'organizations';
-    out.push({ id: 'microsoft', label: 'Microsoft', authorize: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`, token: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`, clientId: env.MS_CLIENT_ID, clientSecret: env.MS_CLIENT_SECRET, tenant: env.MS_TENANT_ID });
+  // Microsoft jen s pevně daným tenantem: u víceklientského přihlášení („organizations") by šlo podvrhnout
+  // neověřený claim email/preferred_username z cizího tenantu (útok typu nOAuth).
+  if (env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MS_TENANT_ID) {
+    const tenant = env.MS_TENANT_ID;
+    out.push({ id: 'microsoft', label: 'Microsoft', authorize: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`, token: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`, clientId: env.MS_CLIENT_ID, clientSecret: env.MS_CLIENT_SECRET, tenant });
   }
   return out;
 }
@@ -48,10 +50,12 @@ export function startLogin(cfg: AuthConfig, id: string) {
 export async function finishLogin(cfg: AuthConfig, flowCookie: string | undefined, q: { code?: string; state?: string }, f: typeof fetch = fetch): Promise<string> {
   const flow = verify<{ state: string; nonce: string; provider: string }>(cfg.secret, flowCookie);
   if (!flow || !q.code || flow.state !== q.state) throw new Error('neplatný stav přihlášení');
-  const p = cfg.providers.find((x) => x.id === flow.provider)!;
+  const p = cfg.providers.find((x) => x.id === flow.provider);
+  if (!p) throw new Error('neznámý poskytovatel');
   const r = await f(p.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ code: q.code, client_id: p.clientId, client_secret: p.clientSecret, redirect_uri: `${cfg.baseUrl}/auth/callback`, grant_type: 'authorization_code' }) });
-  const j: any = await r.json();
+    body: new URLSearchParams({ code: q.code, client_id: p.clientId, client_secret: p.clientSecret, redirect_uri: `${cfg.baseUrl}/auth/callback`, grant_type: 'authorization_code' }),
+    signal: AbortSignal.timeout(15_000) });
+  const j: any = await r.json().catch(() => ({}));
   if (!r.ok || !j.id_token) throw new Error('výměna kódu selhala');
   const c = JSON.parse(Buffer.from(j.id_token.split('.')[1], 'base64url').toString());
   if (c.aud !== p.clientId || c.nonce !== flow.nonce || c.exp < Date.now() / 1000) throw new Error('neplatný id_token');
@@ -60,7 +64,7 @@ export async function finishLogin(cfg: AuthConfig, flowCookie: string | undefine
     if (!c.email_verified) throw new Error('e-mail není ověřený');
   } else {
     if (!/^https:\/\/login\.microsoftonline\.com\/[0-9a-f-]+\/v2\.0$/.test(c.iss)) throw new Error('neplatný vydavatel');
-    if (p.tenant && c.tid !== p.tenant) throw new Error('cizí tenant');
+    if (!p.tenant || c.tid !== p.tenant || !c.iss.includes(`/${p.tenant}/`)) throw new Error('cizí tenant');
   }
   const email = String(c.email ?? c.preferred_username ?? '').toLowerCase();
   if (!email) throw new Error('chybí e-mail');

@@ -7,10 +7,6 @@ import { cookie, finishLogin, parseCookies, sign, startLogin, verify, type AuthC
 export const hashToken = sha256hex;
 const SESSION = 'lw_session', FLOW = 'lw_flow', DAY = 86400;
 
-/**
- * Bez `auth` běží vývojový režim (hlavička x-user-id). S `auth` se uživatel určuje jen
- * z podepsané session cookie a hlavička x-user-id se ignoruje.
- */
 /** Jednoduchý okénkový limiter v paměti (jedna instance); klíč = např. IP + cesta. */
 export function rateLimiter(max: number, windowMs: number) {
   const hits = new Map<string, { n: number; reset: number }>();
@@ -21,8 +17,19 @@ export function rateLimiter(max: number, windowMs: number) {
   };
 }
 
+/** Požadavek z naší stránky? (Origin, případně Sec-Fetch-Site). Požadavky bez obou hlaviček (curl, testy) se pouští. */
+function sameOrigin(h: Record<string, any>, baseUrl: string): boolean {
+  if (h['sec-fetch-site'] && !['same-origin', 'none'].includes(h['sec-fetch-site'])) return false;
+  if (h.origin) { try { return new URL(h.origin).origin === new URL(baseUrl).origin; } catch { return false; } }
+  return true;
+}
+
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+/**
+ * Bez `auth` běží vývojový režim (hlavička x-user-id). S `auth` se uživatel určuje jen
+ * z podepsané session cookie a hlavička x-user-id se ignoruje.
+ */
 export function buildApp(opts: Omit<ApiOpts, 'mode'> & { auth?: AuthConfig; trustProxy?: boolean; limits?: { webhookPerMin?: number; authPerMin?: number } }) {
   const { auth } = opts;
   const api = createApi({ ...opts, devAuth: true, mode: auth ? 'session' : 'dev' });
@@ -50,6 +57,8 @@ export function buildApp(opts: Omit<ApiOpts, 'mode'> & { auth?: AuthConfig; trus
     if (!/^\/(api|ingest|dev)\//.test(path)) return reply.callNotFound();
     if (path.startsWith('/ingest/') && !webhookLimit(`${req.ip}:${path}`)) return reply.code(429).send({ ok: false, error: 'příliš mnoho požadavků' });
     const headers: Record<string, string | undefined> = { ...(req.headers as any) };
+    if (auth && path.startsWith('/api/') && req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req.headers, auth.baseUrl))
+      return reply.code(403).send({ error: 'požadavek z cizího webu' }); // CSRF: kromě SameSite cookie i kontrola původu
     if (auth) {
       const s = verify<{ u: string }>(auth.secret, parseCookies(req.headers.cookie)[SESSION]);
       headers['x-user-id'] = s?.u; // vždy přepíšeme: klient si identitu určit nemůže
@@ -64,7 +73,7 @@ export function buildApp(opts: Omit<ApiOpts, 'mode'> & { auth?: AuthConfig; trus
     app.get('/auth/callback', async (req, reply) => {
       try {
         const email = await finishLogin(auth, parseCookies(req.headers.cookie)[FLOW], req.query as any);
-        const [u] = await opts.db.query(`SELECT id FROM users WHERE lower(email)=$1`, [email]);
+        const [u] = await opts.db.query(`SELECT id FROM users WHERE lower(email)=$1 AND active`, [email]);
         if (!u) return reply.code(403).type('text/html; charset=utf-8').send(`<p>Účet ${email.replace(/[<>&]/g, '')} nemá v LeadWatch přístup. Požádejte správce o přidání.</p><p><a href="/">Zpět</a></p>`);
         reply.header('set-cookie', [cookie(SESSION, sign(auth.secret, { u: u.id, exp: Math.floor(Date.now() / 1000) + 7 * DAY }), { maxAge: 7 * DAY, secure }), cookie(FLOW, '', { maxAge: 0, secure })]);
         return reply.redirect('/');
@@ -78,7 +87,8 @@ export function buildApp(opts: Omit<ApiOpts, 'mode'> & { auth?: AuthConfig; trus
       reply.header('set-cookie', cookie(FLOW, l.cookie, { maxAge: 600, secure }));
       return reply.redirect(l.url);
     });
-    app.post('/auth/logout', async (_req, reply) => {
+    app.post('/auth/logout', async (req, reply) => {
+      if (!sameOrigin(req.headers, auth.baseUrl)) return reply.code(403).send({ error: 'požadavek z cizího webu' });
       reply.header('set-cookie', cookie(SESSION, '', { maxAge: 0, secure }));
       return { ok: true };
     });
